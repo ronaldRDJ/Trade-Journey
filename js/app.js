@@ -1,0 +1,870 @@
+(() => {
+  'use strict';
+
+  const $ = (s) => document.querySelector(s);
+  const DATE_RE = /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}$/;
+  const LABEL = {
+    start: 'Starting balance (USD)',
+    mt5Balance: 'Current balance per MT5 (USD)',
+    account: 'Account',
+    daily: 'Daily loss limit (% of starting balance)',
+    maxLoss: 'Max overall loss limit (% of starting balance)',
+    target: 'Profit target (% of starting balance)',
+    minDays: 'Minimum profitable days',
+    minHold: 'Minimum hold time (minutes)',
+    risk: 'Max risk per trade (% of balance)',
+    share: 'Max share of remaining daily buffer per trade'
+  };
+  const DEFAULT_INSTR = [
+    { symbol: 'XAUUSD', contract: 100, pip: 0.1 },
+    { symbol: 'NAS100', contract: 10, pip: 1 }
+  ];
+
+  const state = {
+    cfg: { url: '', key: '' },
+    instruments: DEFAULT_INSTR.slice(),
+    calMonth: '', perfMode: 'pct', calcSym: '',
+    trades: [],
+    settings: {},
+    generatedAt: null,
+    parsed: null,
+    sort: { key: 'close', dir: -1 },
+    showAll: false,
+    charts: {}
+  };
+
+  /* ---------- helpers ---------- */
+  const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
+  const lsDel = (k) => { try { localStorage.removeItem(k); } catch (e) { /* storage blocked */ } };
+
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+  ));
+  const near0 = (n) => Math.abs(n) < 0.005;
+  const money = (n, d = 2) => {
+    const v = near0(n) ? 0 : n;
+    return (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
+  };
+  const signed = (n) => (n > 0.005 ? '+' : '') + money(n);
+  const pct = (n, d = 1) => (n * 100).toFixed(d) + '%';
+  const tone = (n) => (n > 0.005 ? 'pos' : n < -0.005 ? 'neg' : '');
+  const sum = (a) => a.reduce((x, y) => x + y, 0);
+  const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+  const setting = (label) => state.settings[label];
+  const num = (label, fallback) => {
+    const s = setting(label);
+    const v = s ? Number(s.value) : NaN;
+    return Number.isFinite(v) ? v : fallback;
+  };
+
+  /* ---------- API ---------- */
+  function api(action, payload) {
+    const body = Object.assign({ key: state.cfg.key, action }, payload || {});
+    return fetch(state.cfg.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body),
+      redirect: 'follow'
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error('The server answered ' + res.status + '.');
+        return res.text();
+      })
+      .then((text) => {
+        let data;
+        try { data = JSON.parse(text); } catch (e) {
+          throw new Error('The web app did not return data. Check the URL, and that access is set to Anyone.');
+        }
+        if (!data.ok) throw new Error(data.error || 'Request failed.');
+        return data;
+      });
+  }
+
+  /* ---------- data ---------- */
+  function ingest(data) {
+    const idx = {};
+    data.headers.forEach((h, i) => { idx[h] = i; });
+    const get = (r, name) => (idx[name] == null ? '' : r[idx[name]]);
+    const n = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
+
+    state.trades = data.rows.map((r) => ({
+      ticket: String(get(r, 'Ticket')),
+      symbol: String(get(r, 'Symbol')).replace(/\.x$/i, ''),
+      side: String(get(r, 'Direction')).toLowerCase(),
+      open: String(get(r, 'Open time (MT5)')),
+      close: String(get(r, 'Close time (MT5)')),
+      lots: n(get(r, 'Lots')),
+      entry: n(get(r, 'Entry price')),
+      exit: n(get(r, 'Exit price')),
+      net: n(get(r, 'Net P&L (USD)')),
+      pips: n(get(r, 'Pips')),
+      held: n(get(r, 'Held (min)')),
+      session: String(get(r, 'Session (IST)')),
+      weekday: String(get(r, 'Weekday')),
+      closeDate: String(get(r, 'Close date (IST)')),
+      noSL: get(r, 'No stop loss') === 'Yes',
+      underMin: get(r, 'Under min hold') === 'Yes',
+      balance: n(get(r, 'Balance after (USD)')),
+      dd: n(get(r, 'Drawdown from peak (USD)')),
+      contract: n(get(r, 'Contract size')),
+      pipSize: n(get(r, 'Pip size'))
+    })).filter((t) => t.net != null);
+
+    const known = {};
+    DEFAULT_INSTR.forEach((i) => { known[i.symbol] = i; });
+    state.trades.forEach((t) => {
+      if (t.contract > 0 && t.pipSize > 0) known[t.symbol] = { symbol: t.symbol, contract: t.contract, pip: t.pipSize };
+    });
+    (data.instruments || []).forEach((i) => {
+      const sym = String(i.symbol).replace(/\.x$/i, '');
+      if (Number(i.contract) > 0 && Number(i.pip) > 0) known[sym] = { symbol: sym, contract: Number(i.contract), pip: Number(i.pip) };
+    });
+    state.instruments = Object.keys(known).map((k) => known[k]);
+
+    state.settings = {};
+    (data.settings || []).forEach((s) => { state.settings[s.label] = s; });
+    state.generatedAt = data.generatedAt;
+  }
+
+  function stats() {
+    const t = state.trades;
+    const start = num(LABEL.start, 0);
+    const net = sum(t.map((x) => x.net));
+    const wins = t.filter((x) => x.net > 0);
+    const losses = t.filter((x) => x.net < 0);
+    const grossW = sum(wins.map((x) => x.net));
+    const grossL = -sum(losses.map((x) => x.net));
+    const days = {};
+    t.forEach((x) => { days[x.closeDate] = (days[x.closeDate] || 0) + x.net; });
+    const dayList = Object.keys(days).sort().map((d) => ({ date: d, net: days[d] }));
+    const balances = t.map((x) => x.balance).filter((v) => v != null);
+    return {
+      start, net, n: t.length, wins: wins.length, losses: losses.length,
+      winRate: t.length ? wins.length / t.length : 0,
+      avgWin: wins.length ? grossW / wins.length : 0,
+      avgLoss: losses.length ? -grossL / losses.length : 0,
+      pf: grossL ? grossW / grossL : 0,
+      expectancy: t.length ? net / t.length : 0,
+      maxDD: Math.min(0, ...t.map((x) => (x.dd == null ? 0 : x.dd))),
+      noSL: t.length ? t.filter((x) => x.noSL).length / t.length : 0,
+      underMin: t.length ? t.filter((x) => x.underMin).length / t.length : 0,
+      balance: start + net,
+      peak: Math.max(start, ...balances),
+      days: dayList
+    };
+  }
+
+  /* ---------- rendering ---------- */
+  function setSub(text) { $('#sub').textContent = text; }
+
+  function showBanner(kind, html) {
+    $('#banner').innerHTML = html ? '<div class="banner ' + kind + '">' + html + '</div>' : '';
+  }
+
+  function renderDisconnected() {
+    setSub('Not connected');
+    showBanner('', '<strong>Connect your Google Sheet to see your journal.</strong> Use the Connect button, then paste the web app URL and access key from the setup steps.');
+    ['#kpis', '#gauges', '#breakdowns', '#tSess', '#perf', '#calTile', '#tStreak', '#tBar'].forEach((s) => { $(s).innerHTML = ''; });
+    ['#tCount', '#tWin', '#tAvg', '#tBal'].forEach((k) => { $(k).textContent = '—'; });
+    $('#weekly').innerHTML = '';
+    $('#tradeTable').innerHTML = '';
+    $('#tradeCount').textContent = '';
+    destroyCharts();
+    renderCalc();
+  }
+
+  function renderAll() {
+    const s = stats();
+    const acct = setting(LABEL.account);
+    const when = state.generatedAt ? new Date(state.generatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    setSub([acct ? acct.value : '', s.n + ' trades', when ? 'updated ' + when : ''].filter(Boolean).join(' · '));
+    renderBanner(s);
+    renderKpis(s);
+    renderTiles(s);
+    renderSessions();
+    renderPerf(s);
+    renderCal(s);
+    renderGauges(s);
+    renderCharts(s);
+    renderBreakdowns();
+    renderWeekly();
+    renderTradeFilters();
+    renderTrades();
+    renderCalc();
+    if (state.parsed) renderImportPreview();
+  }
+
+  function renderBanner(s) {
+    const notes = [];
+    const placeholders = Object.values(state.settings).filter((x) => /^placeholder/i.test(x.note)).map((x) => x.label);
+    if (placeholders.length) {
+      notes.push('<div class="banner warn"><strong>Some rules are placeholders.</strong> Confirm these on the Settings tab so the gauges are right: ' + placeholders.map(esc).join('; ') + '.</div>');
+    }
+    const mt5 = setting(LABEL.mt5Balance);
+    if (mt5 && Number.isFinite(Number(mt5.value)) && Math.abs(Number(mt5.value) - s.balance) > 0.01) {
+      notes.push('<div class="banner warn"><strong>Balance mismatch.</strong> The journal shows ' + money(s.balance) + ' but MT5 reported ' + money(Number(mt5.value)) + '. Import your latest report to catch up.</div>');
+    }
+    $('#banner').innerHTML = notes.join('');
+  }
+
+  function renderKpis(s) {
+    const items = [
+      ['Net P&L', signed(s.net), tone(s.net), pct(s.start ? s.net / s.start : 0) + ' of start'],
+      ['Balance', money(s.balance), '', 'Start ' + money(s.start)],
+      ['Trades', String(s.n), '', s.wins + ' wins, ' + s.losses + ' losses'],
+      ['Win rate', pct(s.winRate), '', ''],
+      ['Profit factor', s.pf.toFixed(2), s.pf >= 1 ? 'pos' : s.n ? 'neg' : '', 'Gross win / gross loss'],
+      ['Average win', money(s.avgWin), 'pos', ''],
+      ['Average loss', money(s.avgLoss), 'neg', 'Win / loss ' + (s.avgLoss ? (s.avgWin / -s.avgLoss).toFixed(2) : '0.00')],
+      ['Expectancy', signed(s.expectancy), tone(s.expectancy), 'Per trade'],
+      ['Max drawdown', money(s.maxDD), tone(s.maxDD), pct(s.start ? s.maxDD / s.start : 0) + ' of start'],
+      ['No stop loss', pct(s.noSL), s.noSL > 0.5 ? 'neg' : '', 'Share of trades'],
+      ['Under minimum hold', pct(s.underMin), '', 'Under ' + num(LABEL.minHold, 2) + ' min']
+    ];
+    $('#kpis').innerHTML = items.map((k) => (
+      '<div class="kpi"><div class="label">' + esc(k[0]) + '</div><div class="value ' + k[2] + '">' + esc(k[1]) + '</div><div class="sub">' + esc(k[3]) + '</div></div>'
+    )).join('');
+  }
+
+  function gaugeStatus(used) {
+    if (used >= 0.8) return ['bad', 'Danger'];
+    if (used >= 0.5) return ['warn', 'Caution'];
+    return ['', 'OK'];
+  }
+
+  function renderGauges(s) {
+    const dailyLimit = s.start * num(LABEL.daily, 0.04);
+    const maxPct = num(LABEL.maxLoss, 0.1);
+    const floor = s.start * (1 - maxPct);
+    const targetAmt = s.start * num(LABEL.target, 0.08);
+    const minDays = num(LABEL.minDays, 0);
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const todayNet = sum(state.trades.filter((t) => t.closeDate === today).map((t) => t.net));
+    const worst = s.days.reduce((w, d) => (d.net < w.net ? d : w), { net: 0, date: '' });
+    const profitDays = s.days.filter((d) => d.net > 0).length;
+
+    const rows = [];
+    const usedToday = dailyLimit ? Math.max(0, -todayNet) / dailyLimit : 0;
+    rows.push(['Today\'s net P&L', signed(todayNet) + ' against a ' + money(-dailyLimit) + ' daily limit', usedToday, gaugeStatus(usedToday)]);
+    const usedMax = s.start * maxPct ? Math.max(0, s.start - s.balance) / (s.start * maxPct) : 0;
+    rows.push(['Balance vs max-loss floor', money(s.balance) + ' now. Floor ' + money(floor) + ', ' + money(s.balance - floor) + ' left', usedMax, gaugeStatus(usedMax)]);
+    const prog = targetAmt ? Math.min(1, Math.max(0, s.net / targetAmt)) : 0;
+    rows.push(['Profit target', signed(s.net) + ' of ' + money(targetAmt), prog, s.net >= targetAmt ? ['', 'Met'] : ['neutral', 'In progress'], true]);
+    const dprog = minDays ? Math.min(1, profitDays / minDays) : 1;
+    rows.push(['Profitable days', profitDays + ' of ' + minDays + ' needed', dprog, profitDays >= minDays ? ['', 'Met'] : ['neutral', 'In progress'], true]);
+    const usedWorst = dailyLimit ? Math.max(0, -worst.net) / dailyLimit : 0;
+    rows.push(['Worst day', signed(worst.net) + (worst.date ? ' on ' + worst.date : ''), usedWorst, gaugeStatus(usedWorst)]);
+    rows.push(['Peak balance', money(s.peak) + ', now ' + money(s.balance - s.peak) + ' from peak', 0, ['neutral', 'Info'], true]);
+
+    $('#gauges').innerHTML = rows.map((g) => {
+      const st = g[3];
+      const barTone = g[4] ? '' : st[0];
+      return '<div class="gauge"><div><div class="name">' + esc(g[0]) + '</div><div class="detail">' + esc(g[1]) + '</div></div>' +
+        '<div class="track" role="img" aria-label="' + esc(g[0]) + ' ' + Math.round(g[2] * 100) + ' percent"><div class="fill ' + barTone + '" style="width:' + Math.round(g[2] * 100) + '%"></div></div>' +
+        '<span class="status ' + st[0] + '">' + esc(st[1]) + (g[4] ? '' : ', ' + Math.round(g[2] * 100) + '% used') + '</span></div>';
+    }).join('');
+  }
+
+  function destroyCharts() {
+    Object.keys(state.charts).forEach((k) => { state.charts[k].destroy(); delete state.charts[k]; });
+  }
+
+  function renderCharts(s) {
+    destroyCharts();
+    if (typeof Chart === 'undefined') return;
+    const grid = cssVar('--line');
+    const muted = cssVar('--muted');
+    const good = cssVar('--good');
+    const bad = cssVar('--bad');
+    const accent = cssVar('--accent');
+    const axis = { ticks: { color: muted, font: { size: 11 } }, grid: { color: grid } };
+    const tip = { callbacks: { label: (c) => ' ' + money(c.parsed.y) } };
+
+    const balances = [s.start].concat(state.trades.map((t) => t.balance == null ? s.start : t.balance));
+    const mk = (c, a1, a0) => {
+      const ar = c.chartArea; if (!ar) return a1;
+      const g = c.ctx.createLinearGradient(0, ar.top, 0, ar.bottom);
+      g.addColorStop(0, a1); g.addColorStop(1, a0); return g;
+    };
+    state.charts.eq = new Chart($('#chartBalance'), {
+      type: 'line',
+      data: {
+        labels: balances.map((_, i) => i),
+        datasets: [{ data: balances, borderColor: accent, backgroundColor: (c) => mk(c.chart, accent + '66', accent + '05'), fill: true, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0 }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: false }, tooltip: { callbacks: { title: (i) => i[0].label === '0' ? 'Start' : 'Trade ' + i[0].label, label: tip.callbacks.label } } },
+        scales: { x: Object.assign({}, axis, { grid: { display: false }, ticks: { color: muted, maxTicksLimit: 8 } }), y: Object.assign({}, axis, { grid: { color: grid + '80' }, ticks: { color: muted, callback: (v) => v.toFixed(0) } }) }
+      }
+    });
+
+    state.charts.count = new Chart($('#chartCount'), {
+      type: 'line',
+      data: { labels: s.days.map((d) => d.date), datasets: [{ data: s.days.map((d) => state.trades.filter((t) => t.closeDate === d.date).length), borderColor: accent, backgroundColor: (c) => mk(c.chart, accent + '55', accent + '00'), fill: true, borderWidth: 2, pointRadius: 0, tension: 0 }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => ' ' + c.parsed.y + ' trades' } } }, scales: { x: { display: false }, y: { display: false, beginAtZero: true } } }
+    });
+
+    state.charts.win = new Chart($('#chartWin'), {
+      type: 'doughnut',
+      data: { labels: ['Wins', 'Losses'], datasets: [{ data: [s.wins, s.losses], backgroundColor: [accent, bad], borderWidth: 0 }] },
+      options: { responsive: true, maintainAspectRatio: false, animation: false, rotation: -90, circumference: 180, cutout: '62%', plugins: { legend: { display: false } } }
+    });
+
+    state.charts.daily = new Chart($('#chartDaily'), {
+      type: 'bar',
+      data: {
+        labels: s.days.map((d) => d.date.slice(5)),
+        datasets: [{ data: s.days.map((d) => Math.round(d.net * 100) / 100), backgroundColor: s.days.map((d) => (d.net >= 0 ? good : bad)), borderRadius: 3, maxBarThickness: 28 }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        plugins: { legend: { display: false }, tooltip: tip },
+        scales: { x: Object.assign({}, axis, { grid: { display: false } }), y: Object.assign({}, axis, { ticks: { color: muted, callback: (v) => '$' + v } }) }
+      }
+    });
+  }
+
+  function streaks(list) {
+    // list: array of net values in time order
+    let cur = 0, bestW = 0, bestL = 0, run = 0;
+    list.forEach((v) => {
+      if (v > 0) { run = run > 0 ? run + 1 : 1; bestW = Math.max(bestW, run); }
+      else if (v < 0) { run = run < 0 ? run - 1 : -1; bestL = Math.max(bestL, -run); }
+      else run = 0;
+    });
+    cur = run;
+    return { cur: cur, bestW: bestW, bestL: bestL };
+  }
+
+  function renderTiles(s) {
+    $('#tCount').textContent = String(s.n);
+    $('#tWin').textContent = (s.winRate * 100).toFixed(2) + '%';
+    const ratio = s.avgLoss ? s.avgWin / -s.avgLoss : 0;
+    $('#tAvg').textContent = ratio.toFixed(2);
+    const tot = s.avgWin + Math.abs(s.avgLoss);
+    $('#tBar').innerHTML = tot ? '<i class="w" style="width:' + (s.avgWin / tot * 100).toFixed(1) + '%"></i><i class="l" style="width:' + (Math.abs(s.avgLoss) / tot * 100).toFixed(1) + '%"></i>' : '';
+    $('#tBal').textContent = money(s.balance);
+    const blk = (label, st) => '<div class="streak"><div class="now ' + (st.cur > 0 ? 'pos' : st.cur < 0 ? 'neg' : '') + '">' + Math.abs(st.cur) + '</div><div class="mx"><span class="badge" title="Longest winning streak">' + st.bestW + '</span><span class="badge l" title="Longest losing streak">' + st.bestL + '</span></div><div class="lbl">' + label + (st.cur < 0 ? ' (losing now)' : st.cur > 0 ? ' (winning now)' : '') + '</div></div>';
+    $('#tStreak').innerHTML = blk('Days', streaks(s.days.map((d) => d.net))) + blk('Trades', streaks(state.trades.map((t) => t.net)));
+  }
+
+  function renderSessions() {
+    const order = ['Asia', 'London', 'New York', 'Off hours'];
+    const groups = group(state.trades, (t) => t.session || 'Unknown', order);
+    $('#tSess').innerHTML = groups.map((g) => {
+      const w = g.items.filter((x) => x.net > 0).length;
+      const rate = g.items.length ? w / g.items.length : 0;
+      const net = sum(g.items.map((x) => x.net));
+      return '<div class="sess"><span class="nm">' + esc(g.label) + '</span><div class="track" role="img" aria-label="' + esc(g.label) + ' win rate ' + Math.round(rate * 100) + ' percent"><div class="fill" style="width:' + Math.round(rate * 100) + '%"></div></div><span class="pc">' + (rate * 100).toFixed(1) + '%</span><span class="meta">' + w + ' of ' + g.items.length + ' trades won · <span class="' + tone(net) + '">' + signed(net) + '</span></span></div>';
+    }).join('') + '<p class="muted" style="font-size:12px;margin:6px 0 0">Sessions use the time offset on your Settings tab.</p>';
+  }
+
+  function renderPerf(s) {
+    const start = s.start || 1;
+    const lastDay = s.days.length ? s.days[s.days.length - 1].date : '';
+    const dayNet = s.days.length ? s.days[s.days.length - 1].net : 0;
+    const wk = lastDay ? weekStart(lastDay) : '';
+    const wkNet = sum(s.days.filter((d) => weekStart(d.date) === wk).map((d) => d.net));
+    const mo = lastDay.slice(0, 7);
+    const moNet = sum(s.days.filter((d) => d.date.slice(0, 7) === mo).map((d) => d.net));
+    const usd = state.perfMode === 'usd';
+    const fmt = (v) => (usd ? signed(v) : (v >= 0 ? '+' : '') + (v / start * 100).toFixed(2) + '%');
+    $('#perf').innerHTML =
+      '<h3>Performance</h3><div class="bar"><div class="a"><div class="muted">Gain %</div><b class="' + tone(s.net) + '">' + (s.net >= 0 ? '+' : '') + (s.net / start * 100).toFixed(2) + '%</b></div><div class="a" style="text-align:right"><div class="muted">NET P&amp;L</div><b class="' + tone(s.net) + '">' + signed(s.net) + '</b></div></div>' +
+      '<div class="sub-h"><span>Period returns</span><span class="seg"><button type="button" data-pm="pct" class="' + (usd ? '' : 'on') + '">%</button><button type="button" data-pm="usd" class="' + (usd ? 'on' : '') + '">$</button></span></div>' +
+      '<div class="periods"><div>Last day<div class="v">' + fmt(dayNet) + '</div></div><div>Last week<div class="v">' + fmt(wkNet) + '</div></div><div>Last month<div class="v">' + fmt(moNet) + '</div></div><div>All time<div class="v">' + fmt(s.net) + '</div></div></div>' +
+      '<div class="sub-h"><span>Risk</span></div><div class="kv">' +
+      '<div><span>Max balance drawdown</span><span class="neg">' + money(s.maxDD) + ' (' + (s.maxDD / start * 100).toFixed(2) + '%)</span></div>' +
+      '<div><span>Start balance</span><span>' + money(s.start) + '</span></div>' +
+      '<div><span>Current balance</span><span>' + money(s.balance) + '</span></div>' +
+      '<div><span>Highest balance</span><span>' + money(s.peak) + '</span></div></div>';
+  }
+
+  function renderCal(s) {
+    if (!state.trades.length) { $('#calTile').innerHTML = ''; return; }
+    if (!state.calMonth) state.calMonth = s.days[s.days.length - 1].date.slice(0, 7);
+    const [Y, M] = state.calMonth.split('-').map(Number);
+    const first = new Date(Date.UTC(Y, M - 1, 1));
+    const dim = new Date(Date.UTC(Y, M, 0)).getUTCDate();
+    const dayMap = {};
+    s.days.forEach((d) => { dayMap[d.date] = d.net; });
+    const cnt = {};
+    state.trades.forEach((t) => { cnt[t.closeDate] = (cnt[t.closeDate] || 0) + 1; });
+    const monthTrades = state.trades.filter((t) => t.closeDate.slice(0, 7) === state.calMonth);
+    const mNet = sum(monthTrades.map((t) => t.net));
+    const start = s.start || 1;
+    const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const pad = (n) => String(n).padStart(2, '0');
+    const cellOf = (dt, inMonth) => {
+      const key = dt.getUTCFullYear() + '-' + pad(dt.getUTCMonth() + 1) + '-' + pad(dt.getUTCDate());
+      const v = dayMap[key];
+      const d = dt.getUTCDate();
+      if (!inMonth) return '<div class="c out">' + d + '</div>';
+      if (v == null) return '<div class="c' + (key === todayStr ? ' today' : '') + '">' + d + '</div>';
+      return '<div class="c ' + (v >= 0 ? 'win' : 'loss') + '" title="' + (cnt[key] || 0) + ' trades"><span class="d">' + d + '</span>' + money(v).replace('$', '') + '<small>' + (v / start * 100).toFixed(2) + '%</small></div>';
+    };
+    let html = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Total'].map((x) => '<div class="dow">' + x + '</div>').join('');
+    const cur = new Date(first); cur.setUTCDate(1 - first.getUTCDay());
+    const monthEnd = Date.UTC(Y, M - 1, dim);
+    for (let w = 0; w < 6; w++) {
+      if (cur.getTime() > monthEnd) break;
+      let wsum = 0, any = false, inAny = false;
+      for (let k = 0; k < 7; k++) {
+        const inMonth = cur.getUTCMonth() === M - 1;
+        if (inMonth) { inAny = true; const key = cur.getUTCFullYear() + '-' + pad(M) + '-' + pad(cur.getUTCDate()); if (dayMap[key] != null) { wsum += dayMap[key]; any = true; } }
+        html += cellOf(cur, inMonth);
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+      html += any ? '<div class="c tot ' + (wsum >= 0 ? 'win' : 'loss') + '">' + signed(wsum) + '<small>' + (wsum / start * 100).toFixed(2) + '%</small></div>' : '<div class="c tot out"></div>';
+    }
+    const label = first.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+    $('#calTile').innerHTML =
+      '<div class="cal-head"><div class="cal-nav"><button type="button" id="calPrev" aria-label="Previous month">‹</button><span id="calLabel">' + label + '</span><button type="button" id="calNext" aria-label="Next month">›</button></div>' +
+      '<div class="cal-chips"><div>Trades<b>' + monthTrades.length + '</b></div><div>Wins<b>' + monthTrades.filter((t) => t.net > 0).length + '</b></div><div>Profits<b>' + money(mNet).replace('$', '') + '</b></div><div>Percent<b>' + (mNet / start * 100).toFixed(2) + '%</b></div></div></div>' +
+      '<div class="cal">' + html + '</div>';
+  }
+
+  function openDrawer(ticket) {
+    const t = state.trades.find((x) => x.ticket === ticket);
+    if (!t) return;
+    const kv = (a, b) => '<div><span class="muted">' + a + '</span><span>' + b + '</span></div>';
+    $('#drawer').innerHTML =
+      '<div class="dh"><div><div class="sym">' + esc(t.symbol) + '<span class="pill ' + t.side + '">' + esc(t.side === 'buy' ? 'Buy' : 'Sell') + '</span></div><div class="muted">' + (t.entry == null ? '' : t.entry.toLocaleString('en-US')) + ' → ' + (t.exit == null ? '' : t.exit.toLocaleString('en-US')) + '</div></div>' +
+      '<div style="text-align:right"><div class="big-num ' + tone(t.net) + '">' + signed(t.net) + '</div><div class="muted">Volume: ' + (t.lots == null ? '' : t.lots.toFixed(2)) + '</div></div></div>' +
+      '<button type="button" id="drawerClose">Close</button>' +
+      '<div class="kv">' + kv('Ticket', esc(t.ticket)) + kv('Opened (MT5)', esc(t.open)) + kv('Closed (MT5)', esc(t.close)) +
+      kv('Pips', t.pips == null ? '' : t.pips.toFixed(1)) + kv('Held', t.held == null ? '' : t.held.toFixed(1) + ' min') + kv('Session (IST)', esc(t.session)) + kv('Weekday', esc(t.weekday)) +
+      kv('Balance after', t.balance == null ? '' : money(t.balance)) + kv('Drawdown from peak', t.dd == null ? '' : money(t.dd)) + '</div>' +
+      '<div class="tags">' + (t.noSL ? '<span class="tag">No SL</span>' : '') + (t.underMin ? '<span class="tag">Under min</span>' : '') + '</div>';
+    $('#drawer').hidden = false; $('#drawerBg').hidden = false;
+    $('#drawerClose').focus();
+  }
+  function closeDrawer() { $('#drawer').hidden = true; $('#drawerBg').hidden = true; }
+
+  function group(trades, keyFn, order) {
+    const map = {};
+    trades.forEach((t) => { const k = keyFn(t); (map[k] = map[k] || []).push(t); });
+    let keys = Object.keys(map);
+    if (order) keys = order.filter((k) => map[k]).concat(keys.filter((k) => order.indexOf(k) < 0));
+    else keys.sort((a, b) => map[b].length - map[a].length);
+    return keys.map((k) => ({ label: k, items: map[k] }));
+  }
+
+  function renderBreakdowns() {
+    const t = state.trades;
+    const minHold = num(LABEL.minHold, 2);
+    const blocks = [
+      ['By symbol', group(t, (x) => x.symbol)],
+      ['By direction', group(t, (x) => (x.side === 'buy' ? 'Buy' : 'Sell'), ['Buy', 'Sell'])],
+      ['By session (IST)', group(t, (x) => x.session, ['Asia', 'London', 'New York', 'Off hours'])],
+      ['By weekday', group(t, (x) => x.weekday, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'])],
+      ['Stop loss', group(t, (x) => (x.noSL ? 'No stop loss' : 'With stop loss'), ['With stop loss', 'No stop loss'])],
+      ['Hold time', group(t, (x) => (x.underMin ? 'Under ' + minHold + ' min' : minHold + ' min or longer'), [minHold + ' min or longer', 'Under ' + minHold + ' min'])]
+    ];
+    $('#breakdowns').innerHTML = blocks.map((b) => {
+      const rows = b[1].map((g) => {
+        const net = sum(g.items.map((x) => x.net));
+        const w = g.items.filter((x) => x.net > 0).length;
+        return '<tr><td>' + esc(g.label) + '</td><td class="num">' + g.items.length + '</td><td class="num ' + tone(net) + '">' + signed(net) + '</td><td class="num">' + pct(w / g.items.length) + '</td><td class="num ' + tone(net) + '">' + signed(net / g.items.length) + '</td></tr>';
+      }).join('');
+      return '<div class="card table-wrap"><h3 style="padding:8px 8px 0">' + esc(b[0]) + '</h3><table class="data"><thead><tr><th></th><th class="num">Trades</th><th class="num">Net</th><th class="num">Win rate</th><th class="num">Avg</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    }).join('');
+  }
+
+  function weekStart(dateStr) {
+    const d = new Date(dateStr + 'T00:00:00Z');
+    const back = (d.getUTCDay() + 6) % 7;
+    d.setUTCDate(d.getUTCDate() - back);
+    return d.toISOString().slice(0, 10);
+  }
+
+  function renderWeekly() {
+    const groups = group(state.trades, (t) => weekStart(t.closeDate)).sort((a, b) => (a.label < b.label ? 1 : -1));
+    const rows = groups.map((g) => {
+      const nets = g.items.map((x) => x.net);
+      const net = sum(nets);
+      return '<tr><td>' + g.label + '</td><td class="num">' + g.items.length + '</td><td class="num ' + tone(net) + '">' + signed(net) + '</td><td class="num">' + pct(g.items.filter((x) => x.net > 0).length / g.items.length) + '</td><td class="num pos">' + signed(Math.max(...nets)) + '</td><td class="num neg">' + signed(Math.min(...nets)) + '</td><td class="num">' + g.items.filter((x) => x.noSL).length + '</td><td class="num">' + g.items.filter((x) => x.underMin).length + '</td></tr>';
+    }).join('');
+    $('#weekly').innerHTML = '<thead><tr><th>Week starting (Mon)</th><th class="num">Trades</th><th class="num">Net P&amp;L</th><th class="num">Win rate</th><th class="num">Best</th><th class="num">Worst</th><th class="num">No SL</th><th class="num">Under min</th></tr></thead><tbody>' + rows + '</tbody>';
+  }
+
+  function renderTradeFilters() {
+    const sel = $('#fSymbol');
+    const cur = sel.value;
+    const symbols = Array.from(new Set(state.trades.map((t) => t.symbol))).sort();
+    sel.innerHTML = '<option value="">All</option>' + symbols.map((s) => '<option>' + esc(s) + '</option>').join('');
+    sel.value = symbols.indexOf(cur) >= 0 ? cur : '';
+  }
+
+  function renderTrades() {
+    const sym = $('#fSymbol').value;
+    const show = $('#fShow').value;
+    const q = $('#fTicket').value.trim();
+    let list = state.trades.filter((t) => (
+      (!sym || t.symbol === sym) &&
+      (!q || t.ticket.indexOf(q) >= 0) &&
+      (show === '' || (show === 'win' && t.net > 0) || (show === 'loss' && t.net < 0) || (show === 'nosl' && t.noSL) || (show === 'under' && t.underMin))
+    ));
+    const key = state.sort.key;
+    const dir = state.sort.dir;
+    list = list.slice().sort((a, b) => {
+      const x = a[key], y = b[key];
+      return (x < y ? -1 : x > y ? 1 : 0) * dir;
+    });
+    const total = list.length;
+    const limit = state.showAll ? total : 100;
+    const view = list.slice(0, limit);
+    $('#tradeCount').textContent = total + ' of ' + state.trades.length + ' trades';
+    $('#btnAll').hidden = total <= limit;
+
+    const th = (k, label, numeric) => '<th class="sortable' + (numeric ? ' num' : '') + '" data-sort="' + k + '">' + label + (state.sort.key === k ? (state.sort.dir > 0 ? ' ▲' : ' ▼') : '') + '</th>';
+    const head = '<thead><tr>' + th('close', 'Closed (MT5 time)') + '<th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Exit</th>' + th('net', 'Net P&amp;L', true) + th('pips', 'Pips', true) + th('held', 'Held (min)', true) + '<th>Session</th><th>Flags</th></tr></thead>';
+    const body = view.map((t) => (
+      '<tr class="row-btn" tabindex="0" data-ticket="' + esc(t.ticket) + '"><td>' + esc(t.close.slice(0, 16)) + '</td><td>' + esc(t.symbol) + '</td><td class="side-' + t.side + '">' + esc(t.side) + '</td><td class="num">' + (t.lots == null ? '' : t.lots.toFixed(2)) + '</td><td class="num">' + (t.entry == null ? '' : t.entry.toLocaleString('en-US')) + '</td><td class="num">' + (t.exit == null ? '' : t.exit.toLocaleString('en-US')) + '</td><td class="num ' + tone(t.net) + '">' + signed(t.net) + '</td><td class="num">' + (t.pips == null ? '' : t.pips.toFixed(1)) + '</td><td class="num">' + (t.held == null ? '' : t.held.toFixed(1)) + '</td><td>' + esc(t.session) + '</td><td>' + (t.noSL ? '<span class="tag">No SL</span>' : '') + (t.underMin ? '<span class="tag">Under min</span>' : '') + '</td></tr>'
+    )).join('');
+    $('#tradeTable').innerHTML = head + '<tbody>' + body + '</tbody>';
+  }
+
+  /* ---------- risk and reward calculator ---------- */
+  const CALC_MODES = {
+    tpd: { label: 'Profit target ($)', dollars: true, example: 100 },
+    sld: { label: 'Max loss ($)', dollars: true, example: 100 },
+    tpp: { label: 'Target (pips)', dollars: false, example: 200 },
+    slp: { label: 'Stop loss (pips)', dollars: false, example: 50 }
+  };
+
+  // Largest risk in dollars allowed right now, and which limit is the tightest.
+  function riskContext() {
+    if (!Object.keys(state.settings).length) return null;
+    const s = stats();
+    const riskPct = num(LABEL.risk, 0.01);
+    const share = num(LABEL.share, 0.5);
+    const dailyLimit = s.start * num(LABEL.daily, 0.04);
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const todayNet = sum(state.trades.filter((t) => t.closeDate === today).map((t) => t.net));
+    const dailyBuffer = dailyLimit - Math.max(0, -todayNet);
+    const maxLossBuffer = s.balance - s.start * (1 - num(LABEL.maxLoss, 0.1));
+    const options = [
+      [s.balance * riskPct, 'your ' + String(+(riskPct * 100).toFixed(2)) + '% risk limit'],
+      [dailyBuffer * share, Math.round(share * 100) + '% of what is left of today\'s loss limit'],
+      [maxLossBuffer, 'the room left above your max-loss floor']
+    ];
+    const best = options.reduce((a, b) => (b[0] < a[0] ? b : a));
+    return { balance: s.balance, cap: Math.max(0, best[0]), binding: best[1] };
+  }
+
+  function saveCalc() {
+    lsSet('cfdj.calc', JSON.stringify({ mode: $('#cMode').value, ratio: $('#cRatio').value, dir: $('#cDir').value, sym: $('#cSym').value }));
+  }
+
+  function syncRatioChips() {
+    document.querySelectorAll('.ratio-row .chip').forEach((b) => {
+      b.classList.toggle('on', parseFloat(b.getAttribute('data-r')) === parseFloat($('#cRatio').value));
+    });
+  }
+
+  function restoreCalc() {
+    try {
+      const o = JSON.parse(lsGet('cfdj.calc') || '{}');
+      if (o.mode && CALC_MODES[o.mode]) { $('#cMode').value = o.mode; $('#cVal').value = CALC_MODES[o.mode].example; }
+      if (o.ratio && parseFloat(o.ratio) > 0) $('#cRatio').value = o.ratio;
+      if (o.dir === 'buy' || o.dir === 'sell') $('#cDir').value = o.dir;
+      if (o.sym) state.calcSym = o.sym;
+    } catch (e) { /* ignore a bad saved value */ }
+    syncRatioChips();
+  }
+
+  function renderCalc() {
+    const sel = $('#cSym');
+    const cur = sel.value || state.calcSym;
+    sel.innerHTML = state.instruments.map((i) => '<option>' + esc(i.symbol) + '</option>').join('');
+    if (state.instruments.some((i) => i.symbol === cur)) sel.value = cur;
+    runCalc();
+  }
+
+  function runCalc() {
+    const mode = $('#cMode').value;
+    const m = CALC_MODES[mode];
+    $('#cLotWrap').hidden = !m.dollars;
+    $('#cValLabel').textContent = m.label;
+    const r = parseFloat($('#cRatio').value);
+    const v = parseFloat($('#cVal').value);
+    const L = parseFloat($('#cLots').value);
+    const inst = state.instruments.find((i) => i.symbol === $('#cSym').value);
+    let err = '';
+    if (!inst) err = 'Pick a symbol.';
+    else if (!(r > 0)) err = 'Enter a ratio above 0.';
+    else if (!(v > 0)) err = 'Enter a value above 0.';
+    else if (m.dollars && !(L > 0)) err = 'Enter a lot size above 0.';
+    $('#cErr').textContent = err;
+    const out = $('#cOut');
+    out.hidden = !!err;
+    if (err) return;
+    saveCalc();
+
+    const ctx = riskContext();
+    const pv = inst.contract * inst.pip;
+    const buy = $('#cDir').value === 'buy';
+    const f1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
+    const px = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    let slP, tpP, lots, risk, reward;
+    if (m.dollars) {
+      reward = mode === 'tpd' ? v : v * r;
+      risk = reward / r;
+      lots = L;
+      tpP = reward / (lots * pv);
+      slP = risk / (lots * pv);
+    } else {
+      tpP = mode === 'tpp' ? v : v * r;
+      slP = tpP / r;
+      lots = ctx ? Math.floor((ctx.cap / (slP * pv)) * 100 + 1e-9) / 100 : null;
+      risk = lots == null ? null : lots * slP * pv;
+      reward = lots == null ? null : lots * tpP * pv;
+    }
+
+    const entry = parseFloat($('#cEntry').value);
+    const hasEntry = Number.isFinite(entry) && entry > 0;
+    const d = buy ? 1 : -1;
+    const slPx = hasEntry ? entry - d * slP * inst.pip : null;
+    const tpPx = hasEntry ? entry + d * tpP * inst.pip : null;
+
+    let good = true;
+    let msg;
+    if (!ctx) {
+      good = null;
+      msg = 'Connect your sheet to check this against your balance and risk limits.';
+    } else if (!m.dollars && lots < 0.01) {
+      good = false;
+      msg = 'A stop this wide needs under 0.01 lots to stay inside your limit of ' + money(ctx.cap) + ' (' + ctx.binding + '). The smallest trade, 0.01 lots, would risk ' + money(0.01 * slP * pv) + '. Tighten the stop.';
+    } else if (risk > ctx.cap + 0.005) {
+      good = false;
+      const fit = Math.floor((ctx.cap / (slP * pv)) * 100 + 1e-9) / 100;
+      msg = 'Risk is ' + money(risk) + ', above your limit of ' + money(ctx.cap) + ' (' + ctx.binding + ').' + (fit >= 0.01 ? ' Use up to ' + fit.toFixed(2) + ' lots instead.' : ' No lot size fits this stop. Tighten the stop.');
+    } else {
+      msg = 'Within your limit of ' + money(ctx.cap) + ' (' + ctx.binding + '). Reward to risk ' + (+r.toFixed(2)) + ' : 1.';
+    }
+
+    const sized = lots != null && lots >= 0.01;
+    const lotText = lots == null ? 'Connect to size' : sized ? lots.toFixed(2) + ' lots' : 'Below 0.01';
+    const riskText = risk == null || !sized ? '—' : money(risk);
+    const rewardText = reward == null || !sized ? '—' : money(reward);
+    const rpText = ctx && sized ? (risk / ctx.balance * 100).toFixed(2) + '%' : '—';
+    const rw = sized ? (reward / (reward + risk)) * 100 : 0;
+    const box = (title, big, rows) => '<div class="box"><p class="t">' + title + '</p><div class="big">' + esc(big) + '</div>' +
+      rows.map((x) => '<div class="row"><span>' + x[0] + '</span><span>' + esc(x[1]) + '</span></div>').join('') + '</div>';
+    const copyText = sized ? [inst.symbol + ' ' + (buy ? 'Buy' : 'Sell'), lots.toFixed(2) + ' lots',
+      hasEntry ? 'SL ' + slPx.toFixed(2) + ', TP ' + tpPx.toFixed(2) : 'SL ' + f1(slP) + ' pips, TP ' + f1(tpP) + ' pips'].join(', ') : '';
+
+    out.innerHTML =
+      (sized ? '<div class="rbar" role="img" aria-label="Risk ' + riskText + ' compared with reward ' + rewardText + '"><div class="risk" style="width:' + (100 - rw) + '%">Risk ' + esc(riskText) + '</div><div class="reward" style="width:' + rw + '%">Reward ' + esc(rewardText) + '</div></div>' : '') +
+      '<div class="boxes">' +
+      box('Stop loss', f1(slP) + ' pips', [['Loss if hit', sized ? '-' + riskText : '—'], ['Price level', hasEntry ? px(slPx) : 'Add entry price']]) +
+      box('Take profit', f1(tpP) + ' pips', [['Profit if hit', sized ? '+' + rewardText : '—'], ['Price level', hasEntry ? px(tpPx) : 'Add entry price']]) +
+      box('Position', lotText, [['Risk of balance', rpText], ['Pip value per lot', money(pv)]]) +
+      '</div><div class="chk ' + (good === true ? 'ok' : good === false ? 'bad' : 'neutral') + '">' + esc(msg) + '</div>' +
+      (copyText ? '<button type="button" id="cCopy" data-copy="' + esc(copyText) + '">Copy for MT5</button>' : '');
+  }
+
+  /* ---------- import ---------- */
+  function isPosition(r) {
+    return DATE_RE.test(String(r[0])) && typeof r[1] === 'number' && typeof r[5] === 'number' &&
+      typeof r[9] === 'number' && DATE_RE.test(String(r[8])) && /^(buy|sell)$/i.test(String(r[3]));
+  }
+
+  function parseReport(buf) {
+    const wb = XLSX.read(buf, { type: 'array' });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
+    let start = 0;
+    let end = rows.length;
+    for (let i = 0; i < rows.length; i++) { if (rows[i][0] === 'Positions') { start = i + 1; break; } }
+    for (let i = start; i < rows.length; i++) { if (['Orders', 'Deals', 'Results'].indexOf(rows[i][0]) >= 0) { end = i; break; } }
+    const trades = [];
+    for (let i = start; i < end; i++) {
+      const r = rows[i];
+      if (!isPosition(r)) continue;
+      const f = (v) => (v == null || v === '' ? 0 : parseFloat(v));
+      const opt = (v) => (v == null || v === '' ? null : Number(v));
+      trades.push([String(r[0]), Number(r[1]), String(r[2]), String(r[3]).toLowerCase(), parseFloat(r[4]), Number(r[5]), opt(r[6]), opt(r[7]), String(r[8]), Number(r[9]), f(r[10]), f(r[11]), f(r[12])]);
+    }
+    let balance = null;
+    rows.forEach((r) => {
+      const j = r.indexOf('Balance:');
+      if (j >= 0 && balance == null) {
+        for (let k = j + 1; k < r.length; k++) { if (typeof r[k] === 'number') { balance = r[k]; break; } }
+      }
+    });
+    return { rows: trades, balance };
+  }
+
+  function handleFile(file) {
+    if (!file) return;
+    const out = $('#importResult');
+    out.innerHTML = '<p class="muted">Reading ' + esc(file.name) + '...</p>';
+    file.arrayBuffer().then((buf) => {
+      const parsed = parseReport(buf);
+      parsed.fileName = file.name;
+      if (!parsed.rows.length) {
+        state.parsed = null;
+        out.innerHTML = '<div class="banner bad"><strong>No trades found in this file.</strong> In MT5, open the History tab, right-click, choose Positions, then Report, then Open XML (MS Excel), and use that file.</div>';
+        return;
+      }
+      state.parsed = parsed;
+      renderImportPreview();
+    }).catch((e) => {
+      state.parsed = null;
+      out.innerHTML = '<div class="banner bad"><strong>Could not read the file.</strong> ' + esc(e.message) + '</div>';
+    });
+  }
+
+  function renderImportPreview() {
+    const p = state.parsed;
+    const known = new Set(state.trades.map((t) => t.ticket));
+    const fresh = p.rows.filter((r) => !known.has(String(r[1])));
+    const opens = p.rows.map((r) => r[0]).sort();
+    const closes = p.rows.map((r) => r[8]).sort();
+    const connected = state.cfg.url && state.cfg.key;
+    const netOf = (r) => r[12] + r[10] + r[11];
+    const preview = fresh.slice(0, 8).map((r) => '<tr><td>' + esc(r[8].slice(0, 16)) + '</td><td>' + esc(r[2].replace(/\.x$/i, '')) + '</td><td class="side-' + r[3] + '">' + r[3] + '</td><td class="num">' + r[4].toFixed(2) + '</td><td class="num ' + tone(netOf(r)) + '">' + signed(netOf(r)) + '</td></tr>').join('');
+
+    $('#importResult').innerHTML =
+      '<p><strong>' + esc(p.fileName) + '</strong></p>' +
+      '<div class="summary">' +
+      '<div><div class="label">Trades in file</div><div class="value">' + p.rows.length + '</div></div>' +
+      '<div><div class="label">New to your sheet</div><div class="value">' + (connected ? fresh.length : 'Connect first') + '</div></div>' +
+      '<div><div class="label">Period</div><div class="value" style="font-size:14px">' + esc(opens[0].slice(0, 10).replace(/\./g, '-')) + ' to ' + esc(closes[closes.length - 1].slice(0, 10).replace(/\./g, '-')) + '</div></div>' +
+      '<div><div class="label">Balance in report</div><div class="value">' + (p.balance == null ? 'Not found' : money(p.balance)) + '</div></div>' +
+      '</div>' +
+      (connected && fresh.length ? '<div class="table-wrap"><table class="data"><thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Net</th></tr></thead><tbody>' + preview + '</tbody></table>' + (fresh.length > 8 ? '<p class="muted" style="padding:0 8px">and ' + (fresh.length - 8) + ' more</p>' : '') + '</div>' : '') +
+      (connected && !fresh.length ? '<p class="muted">Every trade in this file is already in your sheet.</p>' : '') +
+      '<div class="import-actions">' +
+      '<button id="btnImport" class="primary" type="button">' + (fresh.length ? 'Add ' + fresh.length + ' new trade' + (fresh.length === 1 ? '' : 's') + ' to Google Sheet' : (p.balance != null ? 'Update balance only' : 'Nothing new to add')) + '</button>' +
+      '<label>Mode <select id="importMode"><option value="merge">Add new trades only</option><option value="replace">Replace all trades with this file</option></select></label>' +
+      '</div><div id="importMsg" aria-live="polite"></div>';
+
+    $('#btnImport').addEventListener('click', doImport);
+  }
+
+  function doImport() {
+    const p = state.parsed;
+    const msg = $('#importMsg');
+    if (!state.cfg.url || !state.cfg.key) { openDialog(); return; }
+    const mode = $('#importMode').value;
+    if (mode === 'replace' && !window.confirm('Replace every trade in the sheet with the ' + p.rows.length + ' trades in this file? Trades that are not in the file will be removed from the Import tab.')) return;
+    const btn = $('#btnImport');
+    btn.disabled = true;
+    msg.innerHTML = '<p class="muted">Sending to your Google Sheet...</p>';
+    api('import', { rows: p.rows, mode, balance: p.balance }).then((res) => {
+      state.parsed = null;
+      $('#importResult').innerHTML = '<div class="banner good"><strong>Done.</strong> Added ' + res.added + ' new trade' + (res.added === 1 ? '' : 's') + ', skipped ' + res.skipped + ' already in the sheet. The Import tab now holds ' + res.total + ' trades.</div>';
+      return load();
+    }).catch((e) => {
+      btn.disabled = false;
+      msg.innerHTML = '<div class="banner bad"><strong>Import failed.</strong> ' + esc(e.message) + '</div>';
+    });
+  }
+
+  /* ---------- connection dialog ---------- */
+  function openDialog() {
+    $('#inUrl').value = state.cfg.url;
+    $('#inKey').value = state.cfg.key;
+    $('#connectError').textContent = '';
+    $('#dlg').showModal();
+  }
+
+  function load() {
+    if (!state.cfg.url || !state.cfg.key) { renderDisconnected(); return Promise.resolve(); }
+    setSub('Loading...');
+    return api('data').then((d) => { ingest(d); renderAll(); }).catch((e) => {
+      showBanner('bad', '<strong>Could not load your data.</strong> ' + esc(e.message));
+      setSub('Connection problem');
+    });
+  }
+
+  function wire() {
+    $('#btnConnect').addEventListener('click', openDialog);
+    $('#btnRefresh').addEventListener('click', load);
+    $('#btnCancel').addEventListener('click', () => $('#dlg').close());
+    $('#btnForget').addEventListener('click', () => {
+      lsDel('cfdj.url'); lsDel('cfdj.key');
+      state.cfg = { url: '', key: '' }; state.trades = []; state.settings = {};
+      $('#dlg').close();
+      renderDisconnected();
+    });
+    $('#connectForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const url = $('#inUrl').value.trim();
+      const key = $('#inKey').value.trim();
+      const save = $('#btnSave');
+      save.disabled = true;
+      $('#connectError').textContent = '';
+      state.cfg = { url, key };
+      api('data').then((d) => {
+        lsSet('cfdj.url', url); lsSet('cfdj.key', key);
+        $('#dlg').close();
+        ingest(d); renderAll();
+      }).catch((err) => {
+        state.cfg = { url: lsGet('cfdj.url'), key: lsGet('cfdj.key') };
+        $('#connectError').textContent = err.message;
+      }).then(() => { save.disabled = false; });
+    });
+
+    ['#fSymbol', '#fShow'].forEach((s) => $(s).addEventListener('change', () => { state.showAll = false; renderTrades(); }));
+    $('#fTicket').addEventListener('input', () => { state.showAll = false; renderTrades(); });
+    $('#btnAll').addEventListener('click', () => { state.showAll = true; renderTrades(); });
+    $('#tradeTable').addEventListener('click', (e) => {
+      const th = e.target.closest('th[data-sort]');
+      if (!th) return;
+      const k = th.getAttribute('data-sort');
+      state.sort = { key: k, dir: state.sort.key === k ? -state.sort.dir : -1 };
+      renderTrades();
+    });
+
+    restoreCalc();
+    ['#cSym', '#cDir', '#cEntry', '#cVal', '#cLots', '#cRatio'].forEach((s) => {
+      $(s).addEventListener('input', () => { if (s === '#cRatio') syncRatioChips(); runCalc(); });
+      $(s).addEventListener('change', runCalc);
+    });
+    $('#cMode').addEventListener('change', () => { $('#cVal').value = CALC_MODES[$('#cMode').value].example; runCalc(); });
+    document.querySelectorAll('.ratio-row .chip').forEach((b) => b.addEventListener('click', () => {
+      $('#cRatio').value = b.getAttribute('data-r'); syncRatioChips(); runCalc();
+    }));
+    $('#tradeTable').addEventListener('click', (e) => { const r = e.target.closest('tr[data-ticket]'); if (r) openDrawer(r.getAttribute('data-ticket')); });
+    $('#tradeTable').addEventListener('keydown', (e) => { if (e.key === 'Enter') { const r = e.target.closest('tr[data-ticket]'); if (r) openDrawer(r.getAttribute('data-ticket')); } });
+    $('#drawerBg').addEventListener('click', closeDrawer);
+    $('#drawer').addEventListener('click', (e) => { if (e.target.closest('#drawerClose')) closeDrawer(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
+    $('#calTile').addEventListener('click', (e) => {
+      const b = e.target.closest('#calPrev, #calNext'); if (!b || !state.calMonth) return;
+      const [y, m] = state.calMonth.split('-').map(Number);
+      const d = new Date(Date.UTC(y, m - 1 + (b.id === 'calNext' ? 1 : -1), 1));
+      state.calMonth = d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0'); renderCal(stats());
+    });
+    $('#perf').addEventListener('click', (e) => { const b = e.target.closest('[data-pm]'); if (b) { state.perfMode = b.getAttribute('data-pm'); renderPerf(stats()); } });
+    $('#cOut').addEventListener('click', (e) => {
+      const b = e.target.closest('#cCopy');
+      if (!b) return;
+      const text = b.getAttribute('data-copy');
+      const done = () => { b.textContent = 'Copied'; setTimeout(() => { b.textContent = 'Copy for MT5'; }, 1500); };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, () => { b.textContent = 'Copy failed'; });
+      else b.textContent = 'Copy not available here';
+    });
+
+    const drop = $('#drop');
+    $('#file').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+    ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+    ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+    drop.addEventListener('drop', (e) => handleFile(e.dataTransfer.files[0]));
+
+    if (window.matchMedia) {
+      window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (state.trades.length) renderCharts(stats()); });
+    }
+  }
+
+  state.cfg = { url: lsGet('cfdj.url'), key: lsGet('cfdj.key') };
+  wire();
+  load();
+})();

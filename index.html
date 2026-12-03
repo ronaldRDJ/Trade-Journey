@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>CFD trading journal</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <div>
+        <h1>CFD trading journal</h1>
+        <p id="sub" class="muted">Not connected</p>
+      </div>
+      <nav class="nav" aria-label="Sections">
+        <a href="#overview">Overview</a>
+        <a href="#calc">Calculator</a>
+        <a href="#import">Import</a>
+        <a href="#trades">Trades</a>
+      </nav>
+      <div class="actions">
+        <button id="btnRefresh" type="button">Refresh</button>
+        <button id="btnConnect" type="button" class="primary">Connect</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <div id="banner" role="status"></div>
+
+    <section id="overview" aria-labelledby="h-overview">
+      <h2 id="h-overview" class="sr-only">Overview</h2>
+      <div class="dash">
+        <div class="dash-left">
+          <div class="tile"><div class="big-num" id="tCount">0</div><div class="cap">Trade Count</div><div class="spark"><canvas id="chartCount" role="img" aria-label="Trades closed per day"></canvas></div></div>
+          <div class="tile-row">
+            <div class="tile"><div class="big-num" id="tWin">0%</div><div class="cap">Winrate</div><div class="donut"><canvas id="chartWin" role="img" aria-label="Win rate gauge"></canvas></div></div>
+            <div class="tile"><div class="big-num" id="tAvg">0.00</div><div class="cap">Avg Win / Avg Loss</div><div class="wlbar" id="tBar"></div></div>
+          </div>
+          <div class="tile"><h3>Winstreak</h3><div class="streaks" id="tStreak"></div></div>
+          <div class="tile"><h3>Session win rate</h3><div id="tSess"></div></div>
+        </div>
+        <div class="tile"><div class="big-num" id="tBal">$0.00</div><div class="cap">Balance</div><div class="balance-chart"><canvas id="chartBalance" role="img" aria-label="Area chart of account balance after each trade"></canvas></div></div>
+      </div>
+
+      <div class="dash-bottom">
+        <div class="tile perf" id="perf"></div>
+        <div class="tile" id="calTile"></div>
+      </div>
+
+      <h3 class="section-title">More stats</h3>
+      <div id="kpis" class="kpis"></div>
+
+      <h3 class="section-title">Prop firm rules</h3>
+      <div id="gauges" class="card gauges"></div>
+
+      <div class="two">
+        <div class="card" style="grid-column:1/-1"><h3>Daily net P&amp;L</h3><div class="chart"><canvas id="chartDaily" role="img" aria-label="Bar chart of net profit and loss per day"></canvas></div></div>
+      </div>
+
+      <h3 class="section-title">Breakdowns</h3>
+      <div id="breakdowns" class="breakdowns"></div>
+
+      <h3 class="section-title">Weekly review</h3>
+      <div class="card table-wrap"><table id="weekly" class="data"></table></div>
+    </section>
+
+    <section id="calc" aria-labelledby="h-calc">
+      <h2 id="h-calc">Risk and reward calculator</h2>
+      <div class="card">
+        <div class="calc-grid">
+          <label>Symbol <select id="cSym"></select></label>
+          <label>Direction <select id="cDir"><option value="buy">Buy</option><option value="sell">Sell</option></select></label>
+          <label>Entry price (optional) <input id="cEntry" type="number" step="any" inputmode="decimal" placeholder="For price levels"></label>
+          <label>I know <select id="cMode">
+            <option value="tpd">Profit target in $</option>
+            <option value="sld">Max loss in $</option>
+            <option value="tpp">Target in pips</option>
+            <option value="slp">Stop loss in pips</option>
+          </select></label>
+          <label><span id="cValLabel">Profit target ($)</span> <input id="cVal" type="number" step="any" min="0" inputmode="decimal" value="100"></label>
+          <label id="cLotWrap">Lot size <input id="cLots" type="number" step="0.01" min="0" inputmode="decimal" value="0.05"></label>
+        </div>
+        <div class="ratio-row">
+          <span class="muted">Reward to risk</span>
+          <button type="button" class="chip" data-r="1">1 : 1</button>
+          <button type="button" class="chip" data-r="2">2 : 1</button>
+          <button type="button" class="chip on" data-r="3">3 : 1</button>
+          <button type="button" class="chip" data-r="4">4 : 1</button>
+          <span class="muted">or custom</span>
+          <input id="cRatio" type="number" step="0.1" min="0.1" value="3" inputmode="decimal" aria-label="Custom reward to risk ratio">
+          <span class="muted">: 1</span>
+        </div>
+        <p id="cErr" class="error" role="alert"></p>
+        <div id="cOut" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section id="import" aria-labelledby="h-import">
+      <h2 id="h-import">Add trades from MT5</h2>
+      <div class="card">
+        <p class="muted">Export your history from MT5 (History tab, right-click, Positions, Report, Open XML) and drop the file here. The site reads it in your browser and sends only the trades to your Google Sheet.</p>
+        <label id="drop" class="drop" for="file">
+          <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
+          <strong>Drop the MT5 report here</strong>
+          <span class="muted">or click to choose a file (.xlsx)</span>
+        </label>
+        <div id="importResult" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section id="trades" aria-labelledby="h-trades">
+      <h2 id="h-trades">Trades</h2>
+      <div class="filters">
+        <label>Symbol <select id="fSymbol"><option value="">All</option></select></label>
+        <label>Show <select id="fShow">
+          <option value="">All trades</option>
+          <option value="win">Winners</option>
+          <option value="loss">Losers</option>
+          <option value="nosl">No stop loss</option>
+          <option value="under">Held under minimum</option>
+        </select></label>
+        <label>Ticket <input id="fTicket" type="search" placeholder="Search ticket"></label>
+        <span id="tradeCount" class="muted"></span>
+      </div>
+      <div class="card table-wrap"><table id="tradeTable" class="data"></table></div>
+      <p><button id="btnAll" type="button" hidden>Show all trades</button></p>
+    </section>
+  </main>
+
+  <footer class="foot muted">Your trade data stays in your Google Sheet. This page holds no trade data of its own.</footer>
+
+  <div id="drawerBg" class="drawer-bg" hidden></div>
+  <aside id="drawer" class="drawer" role="dialog" aria-label="Trade details" hidden></aside>
+
+  <dialog id="dlg">
+    <form method="dialog" id="connectForm">
+      <h2>Connect to your Google Sheet</h2>
+      <p class="muted">Paste the web app URL and access key from your Apps Script setup. They are saved in this browser only.</p>
+      <label>Web app URL<input id="inUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" required autocomplete="off"></label>
+      <label>Access key<input id="inKey" type="password" placeholder="Access key" required autocomplete="off"></label>
+      <p id="connectError" class="error" role="alert"></p>
+      <div class="dlg-actions">
+        <button type="button" id="btnForget">Disconnect</button>
+        <button type="button" id="btnCancel">Cancel</button>
+        <button type="submit" class="primary" id="btnSave">Save and load</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="vendor/chart.umd.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
