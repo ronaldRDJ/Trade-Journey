@@ -24,6 +24,7 @@
     cfg: { url: '', key: '' },
     instruments: DEFAULT_INSTR.slice(),
     calMonth: '', perfMode: 'pct', calcSym: '',
+    profile: '', pin: '', profiles: [], legacy: null, accounts: [], acct: '', raw: [], importAcct: '',
     trades: [],
     settings: {},
     generatedAt: null,
@@ -37,6 +38,13 @@
   const lsGet = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
   const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
   const lsDel = (k) => { try { localStorage.removeItem(k); } catch (e) { /* storage blocked */ } };
+  const ssGet = (k) => { try { return sessionStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  const ssSet = (k, v) => { try { sessionStorage.setItem(k, v); } catch (e) { /* storage blocked */ } };
+  const ssDel = (k) => { try { sessionStorage.removeItem(k); } catch (e) { /* storage blocked */ } };
+  const setMode = (m) => { document.body.setAttribute('data-mode', m); };
+  const COLORS = ['#1f8fff', '#8a5cf6', '#e08a2c', '#1fa97a', '#d9527a', '#4aa3b8'];
+  const colorOf = (name) => { let h = 0; String(name).split('').forEach((c) => { h = (h * 31 + c.charCodeAt(0)) >>> 0; }); return COLORS[h % COLORS.length]; };
+  const initialOf = (name) => (String(name).trim().charAt(0) || '?').toUpperCase();
 
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
@@ -82,50 +90,101 @@
       });
   }
 
+  const papi = (action, payload) => api(action, Object.assign({ profile: state.profile, pin: state.pin }, payload || {}));
+
   /* ---------- data ---------- */
-  function ingest(data) {
-    const idx = {};
-    data.headers.forEach((h, i) => { idx[h] = i; });
-    const get = (r, name) => (idx[name] == null ? '' : r[idx[name]]);
-    const n = (v) => (v === '' || v == null || Number.isNaN(Number(v)) ? null : Number(v));
-
-    state.trades = data.rows.map((r) => ({
-      ticket: String(get(r, 'Ticket')),
-      symbol: String(get(r, 'Symbol')).replace(/\.x$/i, ''),
-      side: String(get(r, 'Direction')).toLowerCase(),
-      open: String(get(r, 'Open time (MT5)')),
-      close: String(get(r, 'Close time (MT5)')),
-      lots: n(get(r, 'Lots')),
-      entry: n(get(r, 'Entry price')),
-      exit: n(get(r, 'Exit price')),
-      net: n(get(r, 'Net P&L (USD)')),
-      pips: n(get(r, 'Pips')),
-      held: n(get(r, 'Held (min)')),
-      session: String(get(r, 'Session (IST)')),
-      weekday: String(get(r, 'Weekday')),
-      closeDate: String(get(r, 'Close date (IST)')),
-      noSL: get(r, 'No stop loss') === 'Yes',
-      underMin: get(r, 'Under min hold') === 'Yes',
-      balance: n(get(r, 'Balance after (USD)')),
-      dd: n(get(r, 'Drawdown from peak (USD)')),
-      contract: n(get(r, 'Contract size')),
-      pipSize: n(get(r, 'Pip size'))
-    })).filter((t) => t.net != null);
-
+  function ingestProfile(data) {
+    state.accounts = data.accounts || [];
+    state.raw = data.trades || [];
     const known = {};
     DEFAULT_INSTR.forEach((i) => { known[i.symbol] = i; });
-    state.trades.forEach((t) => {
-      if (t.contract > 0 && t.pipSize > 0) known[t.symbol] = { symbol: t.symbol, contract: t.contract, pip: t.pipSize };
-    });
     (data.instruments || []).forEach((i) => {
       const sym = String(i.symbol).replace(/\.x$/i, '');
       if (Number(i.contract) > 0 && Number(i.pip) > 0) known[sym] = { symbol: sym, contract: Number(i.contract), pip: Number(i.pip) };
     });
     state.instruments = Object.keys(known).map((k) => known[k]);
-
-    state.settings = {};
-    (data.settings || []).forEach((s) => { state.settings[s.label] = s; });
     state.generatedAt = data.generatedAt;
+    const names = state.accounts.map((x) => x.name);
+    if (!state.acctChosen) {
+      state.acctChosen = true;
+      const saved = lsGet('cfdj.acct.' + state.profile);
+      state.acct = saved === '__all' && names.length > 1 ? '' : (names.indexOf(saved) >= 0 ? saved : (names[0] || ''));
+    } else if (state.acct !== '' && names.indexOf(state.acct) < 0) {
+      state.acct = names[0] || '';
+    }
+    applyAccount();
+  }
+
+  const IST_SESSIONS = [[2.5, 'New York'], [5.5, 'Off hours'], [13, 'Asia'], [18.5, 'London'], [24, 'New York']];
+  const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  function parseMt5(str, offsetH) {
+    const m = /^(\d{4})\.(\d{2})\.(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(str);
+    if (!m) return null;
+    return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]) + (offsetH || 0) * 3600000;
+  }
+  const pad2 = (n) => String(n).padStart(2, '0');
+
+  /* Turns raw MT5 rows into the trade objects the dashboard uses. Balance and drawdown run across the rows given. */
+  function derive(rows, accounts, start) {
+    const byName = {};
+    accounts.forEach((a) => { byName[a.name] = a; });
+    const instr = {};
+    state.instruments.forEach((i) => { instr[i.symbol] = i; });
+    const sorted = rows.slice().sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1]));
+    let bal = start;
+    let peak = start;
+    return sorted.map((r) => {
+      const a = byName[r[13]] || accounts[0] || { offset: 0, minHold: 2 };
+      const symbol = String(r[2]).replace(/\.x$/i, '');
+      const ins = instr[symbol];
+      const o = parseMt5(r[0], a.offset);
+      const c = parseMt5(r[8], a.offset);
+      const net = Math.round((Number(r[12]) + Number(r[10]) + Number(r[11])) * 100) / 100;
+      const diff = r[3] === 'buy' ? r[9] - r[5] : r[5] - r[9];
+      const held = o != null && c != null ? Math.round((c - o) / 6000) / 10 : null;
+      const od = new Date(o || 0);
+      const cd = new Date(c || 0);
+      const hour = od.getUTCHours() + od.getUTCMinutes() / 60;
+      bal = Math.round((bal + net) * 100) / 100;
+      peak = Math.max(peak, bal);
+      return {
+        ticket: String(r[1]), symbol, side: r[3], open: String(r[0]).replace(/\./g, '-'), close: String(r[8]).replace(/\./g, '-'),
+        lots: Number(r[4]), entry: Number(r[5]), exit: Number(r[9]), net,
+        pips: ins ? Math.round(diff / ins.pip * 10) / 10 : null,
+        held,
+        session: IST_SESSIONS.find((x) => hour < x[0])[1],
+        weekday: WEEKDAYS[od.getUTCDay()],
+        closeDate: cd.getUTCFullYear() + '-' + pad2(cd.getUTCMonth() + 1) + '-' + pad2(cd.getUTCDate()),
+        noSL: r[6] === '' || r[6] == null,
+        underMin: o != null && c != null && (c - o) / 60000 < a.minHold,
+        balance: bal, dd: Math.round((bal - peak) * 100) / 100,
+        contract: ins ? ins.contract : null, pipSize: ins ? ins.pip : null, account: r[13]
+      };
+    });
+  }
+
+  function applyAccount() {
+    const one = state.acct ? state.accounts.find((a) => a.name === state.acct) : null;
+    const accts = one ? [one] : state.accounts;
+    const rows = state.raw.filter((r) => !one || r[13] === one.name);
+    const start = sum(accts.map((a) => a.start));
+    const first = accts[0] || {};
+    const S = {};
+    const put = (label, value, note) => { S[label] = { label, value, note: note || '' }; };
+    const ph = one && !one.confirmed ? 'Placeholder. Open Edit account to confirm.' : '';
+    put(LABEL.start, start);
+    put(LABEL.mt5Balance, accts.length && accts.every((a) => a.mtBalance != null) ? sum(accts.map((a) => a.mtBalance)) : null);
+    put(LABEL.account, one ? one.name : 'All accounts');
+    put(LABEL.risk, first.risk);
+    put(LABEL.share, first.share);
+    put(LABEL.daily, first.daily, ph);
+    put(LABEL.maxLoss, first.maxLoss, ph);
+    put(LABEL.target, first.target, ph);
+    put(LABEL.minDays, first.minDays, ph);
+    put(LABEL.minHold, first.minHold);
+    state.settings = S;
+    state.trades = derive(rows, accts, start);
+    state.calMonth = '';
   }
 
   function stats() {
@@ -164,6 +223,7 @@
   }
 
   function renderDisconnected() {
+    setMode('off');
     setSub('Not connected');
     showBanner('', '<strong>Connect your Google Sheet to see your journal.</strong> Use the Connect button, then paste the web app URL and access key from the setup steps.');
     ['#kpis', '#gauges', '#breakdowns', '#tSess', '#perf', '#calTile', '#tStreak', '#tBar'].forEach((s) => { $(s).innerHTML = ''; });
@@ -178,8 +238,9 @@
   function renderAll() {
     const s = stats();
     const acct = setting(LABEL.account);
+    fillWho();
     const when = state.generatedAt ? new Date(state.generatedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '';
-    setSub([acct ? acct.value : '', s.n + ' trades', when ? 'updated ' + when : ''].filter(Boolean).join(' · '));
+    setSub([state.profile, acct ? acct.value : '', s.n + ' trades', when ? 'updated ' + when : ''].filter(Boolean).join(' · '));
     renderBanner(s);
     renderKpis(s);
     renderTiles(s);
@@ -200,10 +261,10 @@
     const notes = [];
     const placeholders = Object.values(state.settings).filter((x) => /^placeholder/i.test(x.note)).map((x) => x.label);
     if (placeholders.length) {
-      notes.push('<div class="banner warn"><strong>Some rules are placeholders.</strong> Confirm these on the Settings tab so the gauges are right: ' + placeholders.map(esc).join('; ') + '.</div>');
+      notes.push('<div class="banner warn"><strong>Some rules are placeholders.</strong> Open Edit account to confirm these so the gauges are right: ' + placeholders.map(esc).join('; ') + '.</div>');
     }
     const mt5 = setting(LABEL.mt5Balance);
-    if (mt5 && Number.isFinite(Number(mt5.value)) && Math.abs(Number(mt5.value) - s.balance) > 0.01) {
+    if (mt5 && mt5.value != null && mt5.value !== '' && Number.isFinite(Number(mt5.value)) && Math.abs(Number(mt5.value) - s.balance) > 0.01) {
       notes.push('<div class="banner warn"><strong>Balance mismatch.</strong> The journal shows ' + money(s.balance) + ' but MT5 reported ' + money(Number(mt5.value)) + '. Import your latest report to catch up.</div>');
     }
     $('#banner').innerHTML = notes.join('');
@@ -235,6 +296,7 @@
   }
 
   function renderGauges(s) {
+    if (!state.acct) { $('#gauges').innerHTML = '<p class="muted" style="padding:12px 0">Rule gauges belong to one account. Pick an account at the top to see them.</p>'; return; }
     const dailyLimit = s.start * num(LABEL.daily, 0.04);
     const maxPct = num(LABEL.maxLoss, 0.1);
     const floor = s.start * (1 - maxPct);
@@ -435,7 +497,7 @@
       '<div class="dh"><div><div class="sym">' + esc(t.symbol) + '<span class="pill ' + t.side + '">' + esc(t.side === 'buy' ? 'Buy' : 'Sell') + '</span></div><div class="muted">' + (t.entry == null ? '' : t.entry.toLocaleString('en-US')) + ' → ' + (t.exit == null ? '' : t.exit.toLocaleString('en-US')) + '</div></div>' +
       '<div style="text-align:right"><div class="big-num ' + tone(t.net) + '">' + signed(t.net) + '</div><div class="muted">Volume: ' + (t.lots == null ? '' : t.lots.toFixed(2)) + '</div></div></div>' +
       '<button type="button" id="drawerClose">Close</button>' +
-      '<div class="kv">' + kv('Ticket', esc(t.ticket)) + kv('Opened (MT5)', esc(t.open)) + kv('Closed (MT5)', esc(t.close)) +
+      '<div class="kv">' + kv('Account', esc(t.account)) + kv('Ticket', esc(t.ticket)) + kv('Opened (MT5)', esc(t.open)) + kv('Closed (MT5)', esc(t.close)) +
       kv('Pips', t.pips == null ? '' : t.pips.toFixed(1)) + kv('Held', t.held == null ? '' : t.held.toFixed(1) + ' min') + kv('Session (IST)', esc(t.session)) + kv('Weekday', esc(t.weekday)) +
       kv('Balance after', t.balance == null ? '' : money(t.balance)) + kv('Drawdown from peak', t.dd == null ? '' : money(t.dd)) + '</div>' +
       '<div class="tags">' + (t.noSL ? '<span class="tag">No SL</span>' : '') + (t.underMin ? '<span class="tag">Under min</span>' : '') + '</div>';
@@ -538,7 +600,7 @@
 
   // Largest risk in dollars allowed right now, and which limit is the tightest.
   function riskContext() {
-    if (!Object.keys(state.settings).length) return null;
+    if (!Object.keys(state.settings).length || !state.acct) return null;
     const s = stats();
     const riskPct = num(LABEL.risk, 0.01);
     const share = num(LABEL.share, 0.5);
@@ -554,6 +616,12 @@
     ];
     const best = options.reduce((a, b) => (b[0] < a[0] ? b : a));
     return { balance: s.balance, cap: Math.max(0, best[0]), binding: best[1] };
+  }
+
+  function calcNote() {
+    if (!state.cfg.url || !state.cfg.key) return 'Connect your sheet to check this against your balance and risk limits.';
+    if (!state.profile) return 'Open a profile to check this against your balance and risk limits.';
+    return 'Pick one account at the top to check this against its balance and risk limits.';
   }
 
   function saveCalc() {
@@ -635,7 +703,7 @@
     let msg;
     if (!ctx) {
       good = null;
-      msg = 'Connect your sheet to check this against your balance and risk limits.';
+      msg = calcNote();
     } else if (!m.dollars && lots < 0.01) {
       good = false;
       msg = 'A stop this wide needs under 0.01 lots to stay inside your limit of ' + money(ctx.cap) + ' (' + ctx.binding + '). The smallest trade, 0.01 lots, would risk ' + money(0.01 * slP * pv) + '. Tighten the stop.';
@@ -648,7 +716,7 @@
     }
 
     const sized = lots != null && lots >= 0.01;
-    const lotText = lots == null ? 'Connect to size' : sized ? lots.toFixed(2) + ' lots' : 'Below 0.01';
+    const lotText = lots == null ? (state.cfg.url && state.cfg.key && state.profile ? 'Pick an account to size' : 'Connect to size') : sized ? lots.toFixed(2) + ' lots' : 'Below 0.01';
     const riskText = risk == null || !sized ? '—' : money(risk);
     const rewardText = reward == null || !sized ? '—' : money(reward);
     const rpText = ctx && sized ? (risk / ctx.balance * 100).toFixed(2) + '%' : '—';
@@ -722,11 +790,12 @@
 
   function renderImportPreview() {
     const p = state.parsed;
-    const known = new Set(state.trades.map((t) => t.ticket));
+    if (!state.accounts.some((a) => a.name === state.importAcct)) state.importAcct = state.acct || (state.accounts[0] ? state.accounts[0].name : '');
+    const known = new Set(state.raw.filter((r) => r[13] === state.importAcct).map((r) => String(r[1])));
     const fresh = p.rows.filter((r) => !known.has(String(r[1])));
     const opens = p.rows.map((r) => r[0]).sort();
     const closes = p.rows.map((r) => r[8]).sort();
-    const connected = state.cfg.url && state.cfg.key;
+    const connected = state.cfg.url && state.cfg.key && state.profile;
     const netOf = (r) => r[12] + r[10] + r[11];
     const preview = fresh.slice(0, 8).map((r) => '<tr><td>' + esc(r[8].slice(0, 16)) + '</td><td>' + esc(r[2].replace(/\.x$/i, '')) + '</td><td class="side-' + r[3] + '">' + r[3] + '</td><td class="num">' + r[4].toFixed(2) + '</td><td class="num ' + tone(netOf(r)) + '">' + signed(netOf(r)) + '</td></tr>').join('');
 
@@ -741,25 +810,29 @@
       (connected && fresh.length ? '<div class="table-wrap"><table class="data"><thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Net</th></tr></thead><tbody>' + preview + '</tbody></table>' + (fresh.length > 8 ? '<p class="muted" style="padding:0 8px">and ' + (fresh.length - 8) + ' more</p>' : '') + '</div>' : '') +
       (connected && !fresh.length ? '<p class="muted">Every trade in this file is already in your sheet.</p>' : '') +
       '<div class="import-actions">' +
+      '<label>Add to account <select id="importAcct">' + state.accounts.map((a) => '<option' + (a.name === state.importAcct ? ' selected' : '') + '>' + esc(a.name) + '</option>').join('') + '</select></label>' +
       '<button id="btnImport" class="primary" type="button">' + (fresh.length ? 'Add ' + fresh.length + ' new trade' + (fresh.length === 1 ? '' : 's') + ' to Google Sheet' : (p.balance != null ? 'Update balance only' : 'Nothing new to add')) + '</button>' +
       '<label>Mode <select id="importMode"><option value="merge">Add new trades only</option><option value="replace">Replace all trades with this file</option></select></label>' +
       '</div><div id="importMsg" aria-live="polite"></div>';
 
     $('#btnImport').addEventListener('click', doImport);
+    $('#importAcct').addEventListener('change', (e) => { state.importAcct = e.target.value; renderImportPreview(); });
   }
 
   function doImport() {
     const p = state.parsed;
     const msg = $('#importMsg');
     if (!state.cfg.url || !state.cfg.key) { openDialog(); return; }
+    const acct = $('#importAcct').value;
     const mode = $('#importMode').value;
-    if (mode === 'replace' && !window.confirm('Replace every trade in the sheet with the ' + p.rows.length + ' trades in this file? Trades that are not in the file will be removed from the Import tab.')) return;
+    if (mode === 'replace' && !window.confirm('Replace every trade in ' + acct + ' with the ' + p.rows.length + ' trades in this file? Trades of this account that are not in the file will be removed. Your other accounts are not touched.')) return;
     const btn = $('#btnImport');
     btn.disabled = true;
     msg.innerHTML = '<p class="muted">Sending to your Google Sheet...</p>';
-    api('import', { rows: p.rows, mode, balance: p.balance }).then((res) => {
+    papi('import', { account: acct, rows: p.rows, mode, balance: p.balance }).then((res) => {
+      state.acct = acct; lsSet('cfdj.acct.' + state.profile, acct);
       state.parsed = null;
-      $('#importResult').innerHTML = '<div class="banner good"><strong>Done.</strong> Added ' + res.added + ' new trade' + (res.added === 1 ? '' : 's') + ', skipped ' + res.skipped + ' already in the sheet. The Import tab now holds ' + res.total + ' trades.</div>';
+      $('#importResult').innerHTML = '<div class="banner good"><strong>Done.</strong> Added ' + res.added + ' new trade' + (res.added === 1 ? '' : 's') + ', skipped ' + res.skipped + ' already in ' + esc(acct) + '. It now holds ' + res.total + ' trades.</div>';
       return load();
     }).catch((e) => {
       btn.disabled = false;
@@ -775,13 +848,111 @@
     $('#dlg').showModal();
   }
 
-  function load() {
-    if (!state.cfg.url || !state.cfg.key) { renderDisconnected(); return Promise.resolve(); }
+  /* ---------- profiles ---------- */
+  function clearProfile() {
+    state.profile = ''; state.pin = ''; state.raw = []; state.accounts = []; state.trades = []; state.settings = {};
+    state.acct = ''; state.acctChosen = false; state.parsed = null; state.generatedAt = null;
+    ssDel('cfdj.sess');
+    $('#importResult').innerHTML = '';
+    destroyCharts(); closeDrawer();
+  }
+
+  function showGate() {
+    setMode('gate');
+    setSub('Choose a profile');
+    showBanner('', '');
+    $('#gateBody').innerHTML = '<p class="muted" style="text-align:center;padding:40px 0">Loading profiles...</p>';
+    renderCalc();
+    return api('profiles').then((d) => {
+      state.profiles = d.profiles || []; state.legacy = d.legacy || null;
+      renderGate();
+    }).catch((e) => {
+      $('#gateBody').innerHTML = '';
+      showBanner('bad', '<strong>Could not load profiles.</strong> ' + esc(e.message));
+      setSub('Connection problem');
+    });
+  }
+
+  function renderGate() {
+    const cards = state.profiles.map((p) => '<button type="button" class="pc" data-name="' + esc(p.name) + '"><div class="av" style="background:' + colorOf(p.name) + '">' + esc(initialOf(p.name)) + '</div><b>' + esc(p.name) + '</b><span class="s">Enter PIN</span></button>').join('');
+    $('#gateBody').innerHTML = '<div class="pick"><h2>Who\'s trading?</h2><div class="muted">' + (state.profiles.length ? 'Pick your profile and enter your PIN.' : 'No profiles yet. Add the first one.') + '</div>' +
+      '<div class="cards">' + cards + '<button type="button" class="pc add" id="addProfile"><div class="av">+</div><b>Add profile</b><span class="s">Name and PIN</span></button></div>' +
+      '<p class="muted" style="font-size:12px;margin-top:20px">A PIN keeps casual visitors out. The owner of the Google Sheet can still see every profile in the sheet.</p></div>';
+  }
+
+  function openPin(name) {
+    $('#pinForm').setAttribute('data-name', name);
+    $('#pinTitle').textContent = 'Enter PIN for ' + name;
+    $('#pinIn').value = ''; $('#pinError').textContent = '';
+    $('#pinGo').disabled = false;
+    $('#pinDlg').showModal();
+    $('#pinIn').focus();
+  }
+
+  function enter(d, pin) {
+    state.profile = d.profile; state.pin = pin; state.acctChosen = false;
+    ssSet('cfdj.sess', JSON.stringify({ name: d.profile, pin: pin }));
+    ingestProfile(d);
+    setMode('app');
+    renderAll();
+  }
+
+  function fillWho() {
+    const av = $('#avatar');
+    av.textContent = initialOf(state.profile); av.style.background = colorOf(state.profile);
+    const many = state.accounts.length > 1;
+    $('#acctSel').innerHTML = (many ? '<option value="__all">All accounts</option>' : '') +
+      state.accounts.map((a) => '<option value="' + esc(a.name) + '">' + esc(a.name) + '</option>').join('') + '<option value="__add">+ Add account...</option>';
+    $('#acctSel').value = state.acct || (many ? '__all' : (state.accounts[0] ? state.accounts[0].name : ''));
+  }
+
+  const FORM_FIELDS = ['fName', 'fPin', 'fPin2', 'fAcct', 'fStart', 'fRisk', 'fDaily', 'fMax', 'fTarget', 'fMinDays', 'fMinHold', 'fOffset', 'fShare'];
+  function openForm(mode) {
+    state.formMode = mode;
+    FORM_FIELDS.forEach((f) => { $('#' + f).value = ''; });
+    const pc = (v) => String(+(v * 100).toFixed(4));
+    let a = { name: '', start: 5000, risk: 0.01, daily: 0.04, maxLoss: 0.1, target: 0.08, minDays: 3, minHold: 2, offset: 0, share: 0.5 };
+    $('#fAdoptWrap').hidden = true; $('#fAdopt').checked = false;
+    if (mode === 'edit') a = state.accounts.find((x) => x.name === state.acct) || a;
+    if (mode === 'newProfile' && state.legacy && state.legacy.account) {
+      a = Object.assign({}, state.legacy.account);
+      $('#fAdoptWrap').hidden = false; $('#fAdopt').checked = true;
+      $('#fAdoptText').textContent = 'Move my ' + state.legacy.count + ' existing trades into this account';
+    }
+    $('#fProfileBlock').hidden = mode !== 'newProfile';
+    $('#formTitle').textContent = mode === 'newProfile' ? 'Add profile' : mode === 'edit' ? 'Edit account' : 'Add account';
+    $('#fAcct').value = a.name; $('#fAcct').disabled = mode === 'edit';
+    $('#fStart').value = a.start; $('#fRisk').value = pc(a.risk); $('#fDaily').value = pc(a.daily); $('#fMax').value = pc(a.maxLoss);
+    $('#fTarget').value = pc(a.target); $('#fMinDays').value = a.minDays; $('#fMinHold').value = a.minHold; $('#fOffset').value = a.offset; $('#fShare').value = pc(a.share);
+    $('#formError').textContent = ''; $('#formGo').disabled = false;
+    $('#formDlg').showModal();
+    (mode === 'newProfile' ? $('#fName') : mode === 'edit' ? $('#fStart') : $('#fAcct')).focus();
+  }
+
+  function readForm() {
+    const n = (id) => Number($('#' + id).value);
+    return {
+      name: $('#fAcct').value.trim(), start: n('fStart'), risk: n('fRisk') / 100, daily: n('fDaily') / 100, maxLoss: n('fMax') / 100,
+      target: n('fTarget') / 100, minDays: n('fMinDays'), minHold: n('fMinHold'), offset: n('fOffset'), share: n('fShare') / 100
+    };
+  }
+
+  function loadData() {
     setSub('Loading...');
-    return api('data').then((d) => { ingest(d); renderAll(); }).catch((e) => {
+    return papi('data').then((d) => { enter(d, state.pin); }).catch((e) => {
+      if (/PIN|profile|locked/i.test(e.message)) {
+        clearProfile();
+        return showGate().then(() => showBanner('bad', '<strong>' + esc(e.message) + '</strong>'));
+      }
       showBanner('bad', '<strong>Could not load your data.</strong> ' + esc(e.message));
       setSub('Connection problem');
     });
+  }
+
+  function load() {
+    if (!state.cfg.url || !state.cfg.key) { renderDisconnected(); return Promise.resolve(); }
+    if (!state.profile) return showGate();
+    return loadData();
   }
 
   function wire() {
@@ -790,7 +961,7 @@
     $('#btnCancel').addEventListener('click', () => $('#dlg').close());
     $('#btnForget').addEventListener('click', () => {
       lsDel('cfdj.url'); lsDel('cfdj.key');
-      state.cfg = { url: '', key: '' }; state.trades = []; state.settings = {};
+      state.cfg = { url: '', key: '' }; clearProfile();
       $('#dlg').close();
       renderDisconnected();
     });
@@ -801,15 +972,88 @@
       const save = $('#btnSave');
       save.disabled = true;
       $('#connectError').textContent = '';
+      const prev = state.cfg;
       state.cfg = { url, key };
-      api('data').then((d) => {
+      api('profiles').then(() => {
         lsSet('cfdj.url', url); lsSet('cfdj.key', key);
         $('#dlg').close();
-        ingest(d); renderAll();
+        clearProfile();
+        return showGate();
       }).catch((err) => {
-        state.cfg = { url: lsGet('cfdj.url'), key: lsGet('cfdj.key') };
+        state.cfg = prev;
         $('#connectError').textContent = err.message;
       }).then(() => { save.disabled = false; });
+    });
+
+    $('#gateBody').addEventListener('click', (e) => {
+      if (e.target.closest('#addProfile')) { openForm('newProfile'); return; }
+      const c = e.target.closest('.pc[data-name]');
+      if (c) openPin(c.getAttribute('data-name'));
+    });
+    $('#pinCancel').addEventListener('click', () => $('#pinDlg').close());
+    $('#pinForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = $('#pinForm').getAttribute('data-name');
+      const pin = $('#pinIn').value;
+      $('#pinGo').disabled = true; $('#pinError').textContent = '';
+      api('data', { profile: name, pin }).then((d) => { $('#pinDlg').close(); enter(d, pin); }).catch((err) => {
+        $('#pinError').textContent = err.message; $('#pinIn').value = ''; $('#pinIn').focus();
+      }).then(() => { $('#pinGo').disabled = false; });
+    });
+
+    $('#formCancel').addEventListener('click', () => $('#formDlg').close());
+    $('#formForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const mode = state.formMode;
+      const err = $('#formError');
+      const acct = readForm();
+      err.textContent = '';
+      const done = (p) => { $('#formGo').disabled = true; return p.catch((x) => { err.textContent = x.message; }).then(() => { $('#formGo').disabled = false; }); };
+      if (mode === 'newProfile') {
+        const name = $('#fName').value.trim(); const pin = $('#fPin').value;
+        if (!name) { err.textContent = 'Enter your name.'; return; }
+        if (!/^\d{4,6}$/.test(pin)) { err.textContent = 'The PIN must be 4 to 6 digits.'; return; }
+        if (pin !== $('#fPin2').value) { err.textContent = 'The two PINs do not match.'; return; }
+        done(api('createProfile', { name, pin, account: acct, adoptLegacy: !$('#fAdoptWrap').hidden && $('#fAdopt').checked })
+          .then(() => api('data', { profile: name, pin }))
+          .then((d) => { $('#formDlg').close(); enter(d, pin); }));
+      } else if (mode === 'addAccount') {
+        done(papi('addAccount', { account: acct }).then(() => { state.acct = acct.name; lsSet('cfdj.acct.' + state.profile, acct.name); $('#formDlg').close(); return loadData(); }));
+      } else {
+        done(papi('updateAccount', { account: acct }).then(() => { $('#formDlg').close(); return loadData(); }));
+      }
+    });
+
+    $('#acctSel').addEventListener('change', (e) => {
+      const v = e.target.value;
+      if (v === '__add') { fillWho(); openForm('addAccount'); return; }
+      state.acct = v === '__all' ? '' : v;
+      lsSet('cfdj.acct.' + state.profile, v);
+      state.importAcct = '';
+      applyAccount(); renderAll();
+    });
+    $('#btnEditAcct').addEventListener('click', () => {
+      if (!state.acct) { showBanner('', '<strong>Pick one account at the top first,</strong> then choose Edit account.'); return; }
+      openForm('edit');
+    });
+    $('#btnSwitch').addEventListener('click', () => { clearProfile(); showGate(); });
+    $('#btnLock').addEventListener('click', () => { const n = state.profile; clearProfile(); showGate().then(() => openPin(n)); });
+    $('#btnPin').addEventListener('click', () => {
+      ['chgOld', 'chgNew', 'chgNew2'].forEach((i) => { $('#' + i).value = ''; });
+      $('#chgError').textContent = ''; $('#chgDlg').showModal(); $('#chgOld').focus();
+    });
+    $('#chgCancel').addEventListener('click', () => $('#chgDlg').close());
+    $('#chgForm').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const err = $('#chgError'); err.textContent = '';
+      const np = $('#chgNew').value;
+      if (!/^\d{4,6}$/.test(np)) { err.textContent = 'The new PIN must be 4 to 6 digits.'; return; }
+      if (np !== $('#chgNew2').value) { err.textContent = 'The two new PINs do not match.'; return; }
+      api('changePin', { profile: state.profile, pin: $('#chgOld').value, newPin: np }).then(() => {
+        state.pin = np; ssSet('cfdj.sess', JSON.stringify({ name: state.profile, pin: np }));
+        $('#chgDlg').close();
+        showBanner('good', '<strong>PIN changed.</strong>');
+      }).catch((x) => { err.textContent = x.message; });
     });
 
     ['#fSymbol', '#fShow'].forEach((s) => $(s).addEventListener('change', () => { state.showAll = false; renderTrades(); }));
@@ -826,7 +1070,7 @@
     restoreCalc();
     ['#cSym', '#cDir', '#cEntry', '#cVal', '#cLots', '#cRatio'].forEach((s) => {
       $(s).addEventListener('input', () => { if (s === '#cRatio') syncRatioChips(); runCalc(); });
-      $(s).addEventListener('change', runCalc);
+      if ($(s).tagName === 'SELECT') $(s).addEventListener('change', runCalc);
     });
     $('#cMode').addEventListener('change', () => { $('#cVal').value = CALC_MODES[$('#cMode').value].example; runCalc(); });
     document.querySelectorAll('.ratio-row .chip').forEach((b) => b.addEventListener('click', () => {
@@ -865,6 +1109,7 @@
   }
 
   state.cfg = { url: lsGet('cfdj.url'), key: lsGet('cfdj.key') };
+  try { const sess = JSON.parse(ssGet('cfdj.sess') || 'null'); if (sess && sess.name && sess.pin) { state.profile = sess.name; state.pin = sess.pin; } } catch (e) { /* ignore a bad session */ }
   wire();
   load();
 })();

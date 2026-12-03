@@ -1,11 +1,12 @@
 # CFD trading journal website
 
-A static website that shows your journal from a Google Sheet and lets you add new trades by dropping in the MT5 report. Your data stays in the Google Sheet. This repository holds only code, so it is safe to publish.
+A static website that shows your journal from a Google Sheet and lets you add new trades by dropping in the MT5 report. Each person has their own profile with a PIN, and each profile can hold several trading accounts. Your data stays in the Google Sheet. This repository holds only code, so it is safe to publish.
 
 ```
 Browser (GitHub Pages)  <-->  Apps Script web app  <-->  Google Sheet
-   reads the MT5 file          checks your access key      Import tab (raw trades)
-   shows the dashboard         reads and writes the sheet  Trades tab (calculated)
+   reads the MT5 file          checks key and PIN          Profiles tab (names, PIN hashes)
+   shows the dashboard         reads and writes the sheet  Accounts tab (balance, rules)
+                                                           Journal tab (every trade)
 ```
 
 ## 1. Set up the bridge in Google Sheets (5 minutes)
@@ -23,6 +24,16 @@ Browser (GitHub Pages)  <-->  Apps Script web app  <-->  Google Sheet
 Anyone who has both the URL and the key can read and write your trades, so keep the key private. The URL alone does nothing.
 
 If you change `Code.gs` later, use **Deploy > Manage deployments**, edit the deployment, and choose **New version**. The URL stays the same.
+
+## Profiles and PINs
+
+- On first open the site shows **Who's trading?**. Choose **Add profile**, enter a name, a PIN of 4 to 6 digits, and the first account (label, start balance, rule percentages).
+- If you used an earlier version, the first profile you create offers to **move your existing trades** into its first account. Only one profile can adopt them. Those rules are flagged as placeholders until you open **Edit account** and save.
+- The account dropdown at the top switches between a person's accounts, or shows **All accounts** combined. Rule gauges and the calculator limits belong to one account, so they ask you to pick one.
+- **Lock** asks for the PIN again. **Switch profile** returns to the profile list. A tab stays unlocked until it is closed.
+- PINs are stored as salted hashes and checked by the Apps Script, never in the browser. After 5 wrong tries a profile is locked for 15 minutes.
+- **Forgot a PIN?** Open the Profiles tab in the Google Sheet, clear the PIN hash, salt, failed tries and lock cells of that row, and delete the row. The person adds the profile again; to keep their trades, leave the Journal and Accounts rows as they are.
+- A PIN keeps casual visitors out. It is not strong security: whoever owns the Google Sheet can read every profile in it, and anyone with the site, the web app URL and the access key can try PINs.
 
 ## 2. Put the website on GitHub with VS Code
 
@@ -56,9 +67,9 @@ They are stored in your browser only, so you do this once per browser or phone.
 
 1. In MT5 desktop, open the **History** tab, choose the period, right-click and choose **Positions**.
 2. Right-click again and choose **Report > Open XML (MS Excel)**. Save the file.
-3. On the site go to **Add trades from MT5**, drop the file in, check the preview, and click **Add new trades**.
+3. On the site go to **Add trades from MT5**, drop the file in, choose which account the trades belong to, check the preview, and click **Add new trades**.
 
-The site only adds trades it has not seen (matched by position ticket), so you can import the same period twice without duplicates. It also updates the MT5 balance on the Settings tab so the balance check stays current. **Replace all trades with this file** is there if you ever need to rebuild the Import tab.
+The site only adds trades that account has not seen (matched by position ticket), so you can import the same period twice without duplicates. It also updates that account's MT5 balance so the balance check stays current. **Replace all trades with this file** replaces only the chosen account's trades.
 
 ## 5. Risk and reward calculator
 
@@ -68,7 +79,9 @@ Pip sizes come from the Instruments table on the Settings tab. If you set up the
 
 ## Notes
 
-- The Import tab holds up to 990 trades. Archive older trades to another tab before it fills up.
-- Session, weekday and daily figures use the time offset on the Settings tab. Check that MT5 times match the offset you set.
+- The Journal tab holds up to 15,000 trades across all profiles.
+- Session, weekday and daily figures use each account's time offset (set in Edit account). Check that MT5 times match the offset you set.
+- The older Import, Trades and Dashboard tabs are no longer used by the website. They keep working as a spreadsheet of their own. The Settings tab still holds the instruments table (contract and pip sizes).
+- After updating Code.gs, use **Deploy > Manage deployments > New version**. The new site needs the new script: an old script does not know about profiles.
 - `vendor/` holds SheetJS (reads the .xlsx) and Chart.js (charts), so the site works with no external downloads.
 - To change colours or layout, edit `css/style.css`. To change what is calculated, edit `js/app.js`. The calculated columns themselves live in the Trades tab of the sheet.

@@ -264,3 +264,28 @@ table.data tbody tr.row-btn:hover td { background: var(--card2); }
 .sess .meta { grid-column: 2 / -1; font-size: 12px; color: var(--muted); margin-top: -2px; }
 .sess .pc { font-variant-numeric: tabular-nums; font-weight: 600; }
 .sess .track { height: 10px; }
+
+/* ---------- profiles ---------- */
+body[data-mode="gate"] .app-only, body[data-mode="off"] .app-only { display: none !important; }
+body[data-mode="app"] #gate, body[data-mode="off"] #gate { display: none; }
+.pick { padding: 36px 8px 24px; text-align: center; }
+.pick h2 { font-size: 26px; margin-bottom: 6px; }
+.cards { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; margin: 28px 0 8px; }
+.pc { width: 170px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 18px 12px; cursor: pointer; text-align: center; }
+.pc:hover, .pc:focus-visible { border-color: var(--accent); }
+.pc b { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pc span.s { font-size: 12px; color: var(--muted); }
+.pc.add { border-style: dashed; color: var(--muted); }
+.av { width: 64px; height: 64px; border-radius: 50%; margin: 0 auto 10px; display: grid; place-items: center; font-size: 26px; font-weight: 600; color: #fff; background: var(--accent); }
+.pc.add .av { background: var(--track); color: var(--accent); font-size: 30px; }
+.who { display: flex; align-items: center; gap: 8px; }
+.who .av { width: 34px; height: 34px; margin: 0; font-size: 15px; }
+.who select { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; max-width: 240px; }
+.actions { flex-wrap: wrap; }
+.actions button { padding: 6px 12px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+dialog .sub-title { margin: 4px 0 10px; color: var(--ink); }
+dialog { max-height: calc(100vh - 24px); overflow: auto; }
+dialog label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
+dialog label.check input { width: auto; }
+dialog[open] { display: block; }

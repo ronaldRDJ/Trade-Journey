@@ -7,7 +7,7 @@
   <title>CFD trading journal</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body data-mode="off">
   <header class="top">
     <div class="top-inner">
       <div>
@@ -15,12 +15,17 @@
         <p id="sub" class="muted">Not connected</p>
       </div>
       <nav class="nav" aria-label="Sections">
-        <a href="#overview">Overview</a>
+        <a href="#overview" class="app-only">Overview</a>
         <a href="#calc">Calculator</a>
-        <a href="#import">Import</a>
-        <a href="#trades">Trades</a>
+        <a href="#import" class="app-only">Import</a>
+        <a href="#trades" class="app-only">Trades</a>
       </nav>
+      <div id="who" class="who app-only"><span id="avatar" class="av" aria-hidden="true"></span><select id="acctSel" aria-label="Account"></select></div>
       <div class="actions">
+        <button id="btnEditAcct" type="button" class="app-only">Edit account</button>
+        <button id="btnPin" type="button" class="app-only">Change PIN</button>
+        <button id="btnLock" type="button" class="app-only">Lock</button>
+        <button id="btnSwitch" type="button" class="app-only">Switch profile</button>
         <button id="btnRefresh" type="button">Refresh</button>
         <button id="btnConnect" type="button" class="primary">Connect</button>
       </div>
@@ -30,7 +35,9 @@
   <main>
     <div id="banner" role="status"></div>
 
-    <section id="overview" aria-labelledby="h-overview">
+    <section id="gate" aria-labelledby="h-gate"><div id="gateBody"></div></section>
+
+    <section id="overview" class="app-only" aria-labelledby="h-overview">
       <h2 id="h-overview" class="sr-only">Overview</h2>
       <div class="dash">
         <div class="dash-left">
@@ -98,7 +105,7 @@
       </div>
     </section>
 
-    <section id="import" aria-labelledby="h-import">
+    <section id="import" class="app-only" aria-labelledby="h-import">
       <h2 id="h-import">Add trades from MT5</h2>
       <div class="card">
         <p class="muted">Export your history from MT5 (History tab, right-click, Positions, Report, Open XML) and drop the file here. The site reads it in your browser and sends only the trades to your Google Sheet.</p>
@@ -111,7 +118,7 @@
       </div>
     </section>
 
-    <section id="trades" aria-labelledby="h-trades">
+    <section id="trades" class="app-only" aria-labelledby="h-trades">
       <h2 id="h-trades">Trades</h2>
       <div class="filters">
         <label>Symbol <select id="fSymbol"><option value="">All</option></select></label>
@@ -134,6 +141,61 @@
 
   <div id="drawerBg" class="drawer-bg" hidden></div>
   <aside id="drawer" class="drawer" role="dialog" aria-label="Trade details" hidden></aside>
+
+  <dialog id="pinDlg">
+    <form method="dialog" id="pinForm">
+      <h2 id="pinTitle">Enter PIN</h2>
+      <label>PIN<input id="pinIn" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" required></label>
+      <p id="pinError" class="error" role="alert"></p>
+      <div class="dlg-actions"><button type="button" id="pinCancel">Cancel</button><button type="submit" class="primary" id="pinGo">Unlock</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="formDlg">
+    <form method="dialog" id="formForm">
+      <h2 id="formTitle">Add profile</h2>
+      <div id="fProfileBlock">
+        <label>Your name<input id="fName" type="text" maxlength="30" autocomplete="off"></label>
+        <div class="row2">
+          <label>PIN (4 to 6 digits)<input id="fPin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></label>
+          <label>Confirm PIN<input id="fPin2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password"></label>
+        </div>
+        <h3 class="sub-title">First account</h3>
+      </div>
+      <label>Account label<input id="fAcct" type="text" maxlength="40" autocomplete="off" placeholder="Goat Funded Phase 1"></label>
+      <div class="row2">
+        <label>Start balance ($)<input id="fStart" type="number" step="any" min="1"></label>
+        <label>Max risk per trade (%)<input id="fRisk" type="number" step="any" min="0"></label>
+      </div>
+      <div class="row2">
+        <label>Daily loss limit (%)<input id="fDaily" type="number" step="any" min="0"></label>
+        <label>Max loss limit (%)<input id="fMax" type="number" step="any" min="0"></label>
+      </div>
+      <div class="row2">
+        <label>Profit target (%)<input id="fTarget" type="number" step="any" min="0"></label>
+        <label>Min profitable days<input id="fMinDays" type="number" step="1" min="0"></label>
+      </div>
+      <div class="row2">
+        <label>Min hold time (minutes)<input id="fMinHold" type="number" step="any" min="0"></label>
+        <label>MT5 time offset to IST (hours)<input id="fOffset" type="number" step="any"></label>
+      </div>
+      <label>Max share of remaining daily buffer per trade (%)<input id="fShare" type="number" step="any" min="0"></label>
+      <label id="fAdoptWrap" class="check"><input id="fAdopt" type="checkbox"> <span id="fAdoptText"></span></label>
+      <p id="formError" class="error" role="alert"></p>
+      <div class="dlg-actions"><button type="button" id="formCancel">Cancel</button><button type="submit" class="primary" id="formGo">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="chgDlg">
+    <form method="dialog" id="chgForm">
+      <h2>Change PIN</h2>
+      <label>Current PIN<input id="chgOld" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" required></label>
+      <label>New PIN (4 to 6 digits)<input id="chgNew" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" required></label>
+      <label>Confirm new PIN<input id="chgNew2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="new-password" required></label>
+      <p id="chgError" class="error" role="alert"></p>
+      <div class="dlg-actions"><button type="button" id="chgCancel">Cancel</button><button type="submit" class="primary">Change PIN</button></div>
+    </form>
+  </dialog>
 
   <dialog id="dlg">
     <form method="dialog" id="connectForm">
