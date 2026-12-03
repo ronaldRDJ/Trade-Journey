@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>CFD trading journal</title>
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=6">
 </head>
 <body data-mode="off">
   <header class="top">
@@ -108,11 +108,11 @@
     <section id="import" class="app-only" aria-labelledby="h-import">
       <h2 id="h-import">Add trades from MT5</h2>
       <div class="card">
-        <p class="muted">Export your history from MT5 (History tab, right-click, Positions, Report, Open XML) and drop the file here. The site reads it in your browser and sends only the trades to your Google Sheet.</p>
+        <p class="muted"><strong>MT5:</strong> export your history (History tab, right-click, Positions, Report, Open XML) and drop the file here. <strong>TradingView paper trading:</strong> export from the Paper Trading panel and drop <em>trade-history</em> and <em>order-history-all</em> (and <em>balance-history</em>) together. The site reads the files in your browser and sends only the trades to your Google Sheet.</p>
         <label id="drop" class="drop" for="file">
-          <input id="file" type="file" accept=".xlsx,.xls,.csv" hidden>
-          <strong>Drop the MT5 report here</strong>
-          <span class="muted">or click to choose a file (.xlsx)</span>
+          <input id="file" type="file" accept=".xlsx,.xls,.csv" multiple hidden>
+          <strong>Drop your trade files here</strong>
+          <span class="muted">MT5 report (.xlsx), or TradingView paper trading (.csv, several files at once)</span>
         </label>
         <div id="importResult" aria-live="polite"></div>
       </div>
@@ -214,6 +214,6 @@
 
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/chart.umd.js"></script>
-  <script src="js/app.js"></script>
+  <script src="js/app.js?v=6"></script>
 </body>
 </html>

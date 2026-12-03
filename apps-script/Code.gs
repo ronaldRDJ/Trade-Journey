@@ -15,13 +15,14 @@ const JOURNAL_SHEET = 'Journal';
 const IMPORT_SHEET = 'Import';
 const SETTINGS_SHEET = 'Settings';
 const IMPORT_COLS = 13;
+const TRADE_COLS = 14; // the 13 MT5 columns plus the optional original size units (TradingView paper trading)
 const MAX_JOURNAL_ROWS = 15000;
 const MAX_TRIES = 5;
 const LOCK_MINUTES = 15;
 const TIME_RE = /^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}$/;
 const PROFILE_HEAD = ['Profile', 'PIN hash', 'Salt', 'Failed tries', 'Locked until (ms)', 'Created'];
 const ACCOUNT_HEAD = ['Profile', 'Account', 'Start balance', 'Max risk per trade', 'Daily loss limit', 'Max loss limit', 'Profit target', 'Min profitable days', 'Min hold (min)', 'Time offset to IST (h)', 'Max share of daily buffer', 'MT5 balance', 'Rules confirmed', 'Created'];
-const JOURNAL_HEAD = ['Profile', 'Account', 'Open time (MT5)', 'Ticket', 'Symbol', 'Type', 'Volume', 'Entry', 'SL', 'TP', 'Close time (MT5)', 'Exit', 'Commission', 'Swap', 'Profit'];
+const JOURNAL_HEAD = ['Profile', 'Account', 'Open time (MT5)', 'Ticket', 'Symbol', 'Type', 'Volume', 'Entry', 'SL', 'TP', 'Close time (MT5)', 'Exit', 'Commission', 'Swap', 'Profit', 'Units (TradingView)'];
 
 /** Run this once. It creates the access key the website asks for and writes it to the log. */
 function setupToken() {
@@ -149,7 +150,7 @@ function rowToAccount_(r) {
   };
 }
 
-/** Turns one imported row into the 13 trade columns, or null when it is not a valid position. */
+/** Turns one imported row into the 14 trade columns (13 plus units), or null when it is not a valid position. */
 function normRow_(r) {
   if (!Array.isArray(r) || r.length < IMPORT_COLS) return null;
   const ticket = num_(r[1]);
@@ -160,10 +161,12 @@ function normRow_(r) {
   const comm = num_(r[10]), swap = num_(r[11]), profit = num_(r[12]);
   if (vol === null || entry === null || exit === null || profit === null) return null;
   const sl = num_(r[6]), tp = num_(r[7]);
+  const units = r.length > IMPORT_COLS ? num_(r[13]) : null;
   return [
     String(r[0]), ticket, String(r[2]), side, vol, entry,
     sl === null ? '' : sl, tp === null ? '' : tp,
-    String(r[8]), exit, comm === null ? 0 : comm, swap === null ? 0 : swap, profit
+    String(r[8]), exit, comm === null ? 0 : comm, swap === null ? 0 : swap, profit,
+    units === null ? '' : units
   ];
 }
 
@@ -196,6 +199,8 @@ function sheet_(ss, name, head, textCols) {
     sh = ss.insertSheet(name);
     sh.getRange(1, 1, 1, head.length).setValues([head]);
     sh.setFrozenRows(1);
+  } else if (String(sh.getRange(1, head.length, 1, 1).getValues()[0][0]) !== head[head.length - 1]) {
+    sh.getRange(1, 1, 1, head.length).setValues([head]); // a column was added in a newer version
   }
   return sh;
 }
@@ -212,7 +217,10 @@ function writeTable_(sh, rows, cols, textCols) {
   const maxRows = sh.getMaxRows();
   sh.getRange(2, 1, maxRows - 1, cols).clearContent();
   textCols.forEach(function (c) { sh.getRange(2, c, maxRows - 1, 1).setNumberFormat('@'); });
-  if (rows.length) sh.getRange(2, 1, rows.length, cols).setValues(rows);
+  if (rows.length) {
+    const padded = rows.map(function (r) { const o = r.slice(0, cols); while (o.length < cols) o.push(''); return o; });
+    sh.getRange(2, 1, rows.length, cols).setValues(padded);
+  }
 }
 
 function tabs_() {
@@ -324,7 +332,7 @@ function readData_(body) {
       .filter(function (r) { return String(r[0]).toLowerCase() === key; }).map(rowToAccount_);
     const trades = readTable_(t.journal, JOURNAL_HEAD.length)
       .filter(function (r) { return String(r[0]).toLowerCase() === key; })
-      .map(function (r) { return r.slice(2).concat([String(r[1])]); });
+      .map(function (r) { return r.slice(2, 2 + IMPORT_COLS).concat([String(r[1]), r[15] === '' || r[15] === undefined ? null : Number(r[15])]); });
     return { ok: true, generatedAt: new Date().toISOString(), profile: who.name, accounts: accounts, trades: trades, instruments: readInstruments_(t.ss) };
   });
 }

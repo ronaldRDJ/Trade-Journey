@@ -158,7 +158,9 @@
         noSL: r[6] === '' || r[6] == null,
         underMin: o != null && c != null && (c - o) / 60000 < a.minHold,
         balance: bal, dd: Math.round((bal - peak) * 100) / 100,
-        contract: ins ? ins.contract : null, pipSize: ins ? ins.pip : null, account: r[13]
+        contract: ins ? ins.contract : null, pipSize: ins ? ins.pip : null, account: r[13],
+        sl: r[6] === '' || r[6] == null ? null : Number(r[6]), tp: r[7] === '' || r[7] == null ? null : Number(r[7]),
+        units: r[14] == null || r[14] === '' ? null : Number(r[14])
       };
     });
   }
@@ -421,7 +423,7 @@
       const rate = g.items.length ? w / g.items.length : 0;
       const net = sum(g.items.map((x) => x.net));
       return '<div class="sess"><span class="nm">' + esc(g.label) + '</span><div class="track" role="img" aria-label="' + esc(g.label) + ' win rate ' + Math.round(rate * 100) + ' percent"><div class="fill" style="width:' + Math.round(rate * 100) + '%"></div></div><span class="pc">' + (rate * 100).toFixed(1) + '%</span><span class="meta">' + w + ' of ' + g.items.length + ' trades won · <span class="' + tone(net) + '">' + signed(net) + '</span></span></div>';
-    }).join('') + '<p class="muted" style="font-size:12px;margin:6px 0 0">Sessions use the time offset on your Settings tab.</p>';
+    }).join('') + '<p class="muted" style="font-size:12px;margin:6px 0 0">Sessions use the time offset set in Edit account.</p>';
   }
 
   function renderPerf(s) {
@@ -497,8 +499,8 @@
       '<div class="dh"><div><div class="sym">' + esc(t.symbol) + '<span class="pill ' + t.side + '">' + esc(t.side === 'buy' ? 'Buy' : 'Sell') + '</span></div><div class="muted">' + (t.entry == null ? '' : t.entry.toLocaleString('en-US')) + ' → ' + (t.exit == null ? '' : t.exit.toLocaleString('en-US')) + '</div></div>' +
       '<div style="text-align:right"><div class="big-num ' + tone(t.net) + '">' + signed(t.net) + '</div><div class="muted">Volume: ' + (t.lots == null ? '' : t.lots.toFixed(2)) + '</div></div></div>' +
       '<button type="button" id="drawerClose">Close</button>' +
-      '<div class="kv">' + kv('Account', esc(t.account)) + kv('Ticket', esc(t.ticket)) + kv('Opened (MT5)', esc(t.open)) + kv('Closed (MT5)', esc(t.close)) +
-      kv('Pips', t.pips == null ? '' : t.pips.toFixed(1)) + kv('Held', t.held == null ? '' : t.held.toFixed(1) + ' min') + kv('Session (IST)', esc(t.session)) + kv('Weekday', esc(t.weekday)) +
+      '<div class="kv">' + (t.units != null ? kv('TradingView units', t.units) : '') + kv('Account', esc(t.account)) + kv('Ticket', esc(t.ticket)) + kv('Opened (MT5)', esc(t.open)) + kv('Closed (MT5)', esc(t.close)) +
+      kv('Stop loss / take profit', (t.sl == null ? 'none' : t.sl.toLocaleString('en-US')) + ' / ' + (t.tp == null ? 'none' : t.tp.toLocaleString('en-US'))) + kv('Pips', t.pips == null ? '' : t.pips.toFixed(1)) + kv('Held', t.held == null ? '' : t.held.toFixed(1) + ' min') + kv('Session (IST)', esc(t.session)) + kv('Weekday', esc(t.weekday)) +
       kv('Balance after', t.balance == null ? '' : money(t.balance)) + kv('Drawdown from peak', t.dd == null ? '' : money(t.dd)) + '</div>' +
       '<div class="tags">' + (t.noSL ? '<span class="tag">No SL</span>' : '') + (t.underMin ? '<span class="tag">Under min</span>' : '') + '</div>';
     $('#drawer').hidden = false; $('#drawerBg').hidden = false;
@@ -583,9 +585,10 @@
     $('#btnAll').hidden = total <= limit;
 
     const th = (k, label, numeric) => '<th class="sortable' + (numeric ? ' num' : '') + '" data-sort="' + k + '">' + label + (state.sort.key === k ? (state.sort.dir > 0 ? ' ▲' : ' ▼') : '') + '</th>';
-    const head = '<thead><tr>' + th('close', 'Closed (MT5 time)') + '<th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Entry</th><th class="num">Exit</th>' + th('net', 'Net P&amp;L', true) + th('pips', 'Pips', true) + th('held', 'Held (min)', true) + '<th>Session</th><th>Flags</th></tr></thead>';
+    const hasUnits = state.trades.some((t) => t.units != null);
+    const head = '<thead><tr>' + th('close', 'Closed (MT5 time)') + '<th>Symbol</th><th>Side</th><th class="num">Lots</th>' + (hasUnits ? '<th class="num" title="Original size in TradingView units">Units</th>' : '') + '<th class="num">Entry</th><th class="num">Exit</th>' + th('net', 'Net P&amp;L', true) + th('pips', 'Pips', true) + th('held', 'Held (min)', true) + '<th>Session</th><th>Flags</th></tr></thead>';
     const body = view.map((t) => (
-      '<tr class="row-btn" tabindex="0" data-ticket="' + esc(t.ticket) + '"><td>' + esc(t.close.slice(0, 16)) + '</td><td>' + esc(t.symbol) + '</td><td class="side-' + t.side + '">' + esc(t.side) + '</td><td class="num">' + (t.lots == null ? '' : t.lots.toFixed(2)) + '</td><td class="num">' + (t.entry == null ? '' : t.entry.toLocaleString('en-US')) + '</td><td class="num">' + (t.exit == null ? '' : t.exit.toLocaleString('en-US')) + '</td><td class="num ' + tone(t.net) + '">' + signed(t.net) + '</td><td class="num">' + (t.pips == null ? '' : t.pips.toFixed(1)) + '</td><td class="num">' + (t.held == null ? '' : t.held.toFixed(1)) + '</td><td>' + esc(t.session) + '</td><td>' + (t.noSL ? '<span class="tag">No SL</span>' : '') + (t.underMin ? '<span class="tag">Under min</span>' : '') + '</td></tr>'
+      '<tr class="row-btn" tabindex="0" data-ticket="' + esc(t.ticket) + '"><td>' + esc(t.close.slice(0, 16)) + '</td><td>' + esc(t.symbol) + '</td><td class="side-' + t.side + '">' + esc(t.side) + '</td><td class="num">' + (t.lots == null ? '' : t.lots.toFixed(2)) + '</td>' + (hasUnits ? '<td class="num">' + (t.units == null ? '' : t.units) + '</td>' : '') + '<td class="num">' + (t.entry == null ? '' : t.entry.toLocaleString('en-US')) + '</td><td class="num">' + (t.exit == null ? '' : t.exit.toLocaleString('en-US')) + '</td><td class="num ' + tone(t.net) + '">' + signed(t.net) + '</td><td class="num">' + (t.pips == null ? '' : t.pips.toFixed(1)) + '</td><td class="num">' + (t.held == null ? '' : t.held.toFixed(1)) + '</td><td>' + esc(t.session) + '</td><td>' + (t.noSL ? '<span class="tag">No SL</span>' : '') + (t.underMin ? '<span class="tag">Under min</span>' : '') + '</td></tr>'
     )).join('');
     $('#tradeTable').innerHTML = head + '<tbody>' + body + '</tbody>';
   }
@@ -768,28 +771,172 @@
     return { rows: trades, balance };
   }
 
-  function handleFile(file) {
-    if (!file) return;
-    const out = $('#importResult');
-    out.innerHTML = '<p class="muted">Reading ' + esc(file.name) + '...</p>';
-    file.arrayBuffer().then((buf) => {
-      const parsed = parseReport(buf);
-      parsed.fileName = file.name;
-      if (!parsed.rows.length) {
-        state.parsed = null;
-        out.innerHTML = '<div class="banner bad"><strong>No trades found in this file.</strong> In MT5, open the History tab, right-click, choose Positions, then Report, then Open XML (MS Excel), and use that file.</div>';
+  /* ---------- TradingView paper trading CSV files ---------- */
+  function parseCsv(text) {
+    const rows = [];
+    let row = [];
+    let cell = '';
+    let q = false;
+    const t = text.replace(/^﻿/, '');
+    for (let i = 0; i < t.length; i++) {
+      const c = t[i];
+      if (q) {
+        if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c;
+      } else if (c === '"') q = true;
+      else if (c === ',') { row.push(cell); cell = ''; }
+      else if (c === '\n' || c === '\r') {
+        if (c === '\r' && t[i + 1] === '\n') i++;
+        row.push(cell); cell = '';
+        if (row.length > 1 || row[0] !== '') rows.push(row);
+        row = [];
+      } else cell += c;
+    }
+    if (cell !== '' || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  function tableOf(rows) {
+    const head = rows[0] || [];
+    return rows.slice(1).map((r) => { const o = {}; head.forEach((h, i) => { o[h.trim()] = (r[i] == null ? '' : r[i]).trim(); }); return o; });
+  }
+
+  function csvKind(head) {
+    const h = head.map((x) => x.trim());
+    const has = (...n) => n.every((x) => h.indexOf(x) >= 0);
+    if (has('Trade number', 'Type', 'Net PnL USD', 'Order ID')) return 'trades';
+    if (has('Placing time', 'Closing time', 'Order ID', 'Status')) return 'orders';
+    if (has('Balance before', 'Balance after', 'Realized PnL (value)')) return 'balance';
+    return 'other';
+  }
+
+  const MONTHS = { Jan: 1, Feb: 2, Mar: 3, Apr: 4, May: 5, Jun: 6, Jul: 7, Aug: 8, Sep: 9, Oct: 10, Nov: 11, Dec: 12 };
+  const tvStamp = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(s); return m ? m[1] + '.' + m[2] + '.' + m[3] + ' ' + m[4] + ':' + m[5] + ':' + m[6] : null; };
+  const tvMinute = (s) => { const m = /^([A-Za-z]{3}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2})$/.exec(s); return m && MONTHS[m[1]] ? m[3] + '.' + pad2(MONTHS[m[1]]) + '.' + pad2(+m[2]) + ' ' + pad2(+m[4]) + ':' + m[5] + ':00' : null; };
+  const stampMs = (s) => parseMt5(s, 0);
+
+  /* tables: { trades, orders, balance } as arrays of header-keyed objects; returns the same shape parseReport gives. */
+  function parseTradingView(t) {
+    const notes = [];
+    const orders = t.orders || [];
+    const fills = {};
+    orders.forEach((o) => { if (o.Status === 'Filled') fills[o['Order ID']] = tvStamp(o['Closing time']); });
+    const pairs = {};
+    t.trades.forEach((r) => {
+      const k = r['Trade number'];
+      const p = pairs[k] = pairs[k] || {};
+      p[/^Exit/.test(r.Type) ? 'exit' : 'entry'] = r;
+    });
+    const instr = {};
+    state.instruments.forEach((i) => { instr[i.symbol] = i; });
+    const rows = [];
+    const seen = {};
+    const unknown = {};
+    let incomplete = 0;
+    Object.keys(pairs).sort((a, b) => a - b).forEach((k) => {
+      const en = pairs[k].entry;
+      const ex = pairs[k].exit;
+      if (!en || !ex) { incomplete++; return; }
+      const symbol = en.Symbol.replace(/^.*:/, '');
+      const ins = instr[symbol];
+      const qty = Number(en['Size (qty)']);
+      if (!ins) { unknown[symbol] = (unknown[symbol] || 0) + 1; return; }
+      const openT = (fills[en['Order ID']] && tvStamp0(fills[en['Order ID']])) || tvMinute(en['Date and time']);
+      const closeT = (fills[ex['Order ID']] && tvStamp0(fills[ex['Order ID']])) || tvMinute(ex['Date and time']);
+      if (!openT || !closeT) { incomplete++; return; }
+      const side = /long/i.test(en.Type) ? 'buy' : 'sell';
+      const opp = side === 'buy' ? 'Sell' : 'Buy';
+      let sl = null;
+      let tp = null;
+      let slAt = -1;
+      let tpAt = -1;
+      const o0 = stampMs(openT);
+      const x0 = stampMs(closeT);
+      orders.forEach((o) => {
+        if (o.Symbol !== en.Symbol || o.Side !== opp || o['Order ID'] === en['Order ID'] || (o.Status !== 'Filled' && o.Status !== 'Cancelled')) return;
+        const pl = tvStamp(o['Placing time']); const cl = tvStamp(o['Closing time']);
+        if (!pl || !cl) return;
+        const pm = stampMs(tvStamp0(pl)); const cm = stampMs(tvStamp0(cl));
+        if (pm < o0 || Math.abs(cm - x0) > 1000) return;
+        if ((o.Type === 'Stop' || o.Type === 'Stop Loss') && o['Stop price'] !== '' && pm >= slAt) { sl = Number(o['Stop price']); slAt = pm; }
+        if ((o.Type === 'Limit' || o.Type === 'Take Profit') && o['Limit price'] !== '' && pm >= tpAt) { tp = Number(o['Limit price']); tpAt = pm; }
+      });
+      let ticket = Number(en['Order ID']);
+      seen[ticket] = (seen[ticket] || 0) + 1;
+      if (seen[ticket] > 1) ticket += (seen[ticket] - 1) / 1000;
+      const profit = Number(en['Net PnL USD']);
+      const comm = -Math.abs(Number(en['Commission USD'] || 0));
+      rows.push([openT, ticket, symbol, side, Math.round(qty / ins.contract * 10000) / 10000, Number(en.Price), sl, tp, closeT, Number(ex.Price), comm, 0, profit - comm - 0, qty]);
+    });
+    if (incomplete) notes.push(incomplete + ' trade' + (incomplete === 1 ? ' was' : 's were') + ' skipped because the file has only half of the entry and exit rows.');
+    Object.keys(unknown).forEach((u) => notes.push(unknown[u] + ' ' + u + ' trade' + (unknown[u] === 1 ? ' was' : 's were') + ' skipped because ' + u + ' is not in your instruments table (Settings tab).'));
+    if (!orders.length) notes.push('Times are to the minute and stop loss and take profit levels are blank. Add the order-history file as well for exact times and levels.');
+    let balance = null;
+    let startBalance = null;
+    if (t.balance && t.balance.length) {
+      const sorted = t.balance.slice().sort((a, b) => (a.Time < b.Time ? -1 : 1));
+      startBalance = Number(sorted[0]['Balance before']);
+      balance = Math.round(Number(sorted[sorted.length - 1]['Balance after']) * 100) / 100;
+    }
+    return { rows, balance, startBalance, notes, source: 'TradingView paper trading' };
+  }
+  const tvStamp0 = (s) => s; // stamps are already in yyyy.MM.dd HH:mm:ss form
+
+  function showImportError(html) {
+    state.parsed = null;
+    $('#importResult').innerHTML = '<div class="banner bad">' + html + '</div>';
+  }
+
+  function readFile(file) {
+    const isCsv = /\.csv$/i.test(file.name) || /csv|text\/plain/.test(file.type || '');
+    return isCsv ? file.text().then((text) => ({ file, csv: parseCsv(text) })) : file.arrayBuffer().then((buf) => ({ file, buf }));
+  }
+
+  function handleFiles(list) {
+    const files = Array.from(list || []);
+    if (!files.length) return;
+    $('#importResult').innerHTML = '<p class="muted">Reading ' + esc(files.map((f) => f.name).join(', ')) + '...</p>';
+    Promise.all(files.map(readFile)).then((items) => {
+      const book = items.find((x) => x.buf);
+      if (book) {
+        const parsed = parseReport(book.buf);
+        parsed.fileName = book.file.name;
+        if (!parsed.rows.length) {
+          showImportError('<strong>No trades found in this file.</strong> In MT5, open the History tab, right-click, choose Positions, then Report, then Open XML (MS Excel), and use that file. For TradingView paper trading, drop the CSV files instead.');
+          return;
+        }
+        state.parsed = parsed;
+        renderImportPreview();
         return;
       }
+      const t = {};
+      const ignored = [];
+      items.forEach((x) => {
+        const k = x.csv.length ? csvKind(x.csv[0]) : 'other';
+        if (k === 'other') ignored.push(x.file.name); else t[k] = (t[k] || []).concat(tableOf(x.csv));
+      });
+      if (!t.trades) {
+        showImportError('<strong>This does not look like a trade file I can read.</strong> For TradingView paper trading, drop the <em>trade-history</em> CSV (it has the Trade number and Net PnL columns), together with <em>order-history-all</em> for exact times and stop loss levels. For MT5, use the Excel report.');
+        return;
+      }
+      const parsed = parseTradingView(t);
+      parsed.fileName = 'TradingView paper trading (' + items.length + ' file' + (items.length === 1 ? '' : 's') + ')';
+      if (ignored.length) parsed.notes.push('Not needed, so left out: ' + ignored.join(', ') + '.');
+      if (!parsed.rows.length) { showImportError('<strong>No closed trades were found.</strong> ' + esc(parsed.notes.join(' '))); return; }
       state.parsed = parsed;
       renderImportPreview();
-    }).catch((e) => {
-      state.parsed = null;
-      out.innerHTML = '<div class="banner bad"><strong>Could not read the file.</strong> ' + esc(e.message) + '</div>';
-    });
+    }).catch((e) => showImportError('<strong>Could not read the file.</strong> ' + esc(e.message)));
   }
+
+  const acctStart = (name) => { const a = state.accounts.find((x) => x.name === name); return a ? a.start : 0; };
+  const startMismatch = (p) => p.startBalance != null && Math.abs(acctStart(state.importAcct) - p.startBalance) >= 0.5;
 
   function renderImportPreview() {
     const p = state.parsed;
+    if (p.startBalance != null && !p.acctSet) {
+      p.acctSet = true;
+      const match = state.accounts.find((a) => Math.abs(a.start - p.startBalance) < 0.5);
+      if (match) state.importAcct = match.name;
+    }
     if (!state.accounts.some((a) => a.name === state.importAcct)) state.importAcct = state.acct || (state.accounts[0] ? state.accounts[0].name : '');
     const known = new Set(state.raw.filter((r) => r[13] === state.importAcct).map((r) => String(r[1])));
     const fresh = p.rows.filter((r) => !known.has(String(r[1])));
@@ -801,11 +948,14 @@
 
     $('#importResult').innerHTML =
       '<p><strong>' + esc(p.fileName) + '</strong></p>' +
+      (p.notes || []).map((n) => '<div class="banner warn">' + esc(n) + '</div>').join('') +
+      (startMismatch(p) ? '<div class="banner warn"><strong>Check the account.</strong> This file starts at ' + money(p.startBalance) + ' but ' + esc(state.importAcct) + ' starts at ' + money(acctStart(state.importAcct)) + '. If these are paper trades, add a separate account first (account menu, + Add account), then drop the files again.</div>' : '') +
       '<div class="summary">' +
       '<div><div class="label">Trades in file</div><div class="value">' + p.rows.length + '</div></div>' +
       '<div><div class="label">New to your sheet</div><div class="value">' + (connected ? fresh.length : 'Connect first') + '</div></div>' +
       '<div><div class="label">Period</div><div class="value" style="font-size:14px">' + esc(opens[0].slice(0, 10).replace(/\./g, '-')) + ' to ' + esc(closes[closes.length - 1].slice(0, 10).replace(/\./g, '-')) + '</div></div>' +
       '<div><div class="label">Balance in report</div><div class="value">' + (p.balance == null ? 'Not found' : money(p.balance)) + '</div></div>' +
+      (p.startBalance != null ? '<div><div class="label">Start balance in file</div><div class="value">' + money(p.startBalance) + '</div></div>' : '') +
       '</div>' +
       (connected && fresh.length ? '<div class="table-wrap"><table class="data"><thead><tr><th>Closed</th><th>Symbol</th><th>Side</th><th class="num">Lots</th><th class="num">Net</th></tr></thead><tbody>' + preview + '</tbody></table>' + (fresh.length > 8 ? '<p class="muted" style="padding:0 8px">and ' + (fresh.length - 8) + ' more</p>' : '') + '</div>' : '') +
       (connected && !fresh.length ? '<p class="muted">Every trade in this file is already in your sheet.</p>' : '') +
@@ -825,6 +975,7 @@
     if (!state.cfg.url || !state.cfg.key) { openDialog(); return; }
     const acct = $('#importAcct').value;
     const mode = $('#importMode').value;
+    if (startMismatch(p) && !window.confirm('This file starts at ' + money(p.startBalance) + ' but ' + acct + ' starts at ' + money(acctStart(acct)) + '. Add these trades to ' + acct + ' anyway?')) return;
     if (mode === 'replace' && !window.confirm('Replace every trade in ' + acct + ' with the ' + p.rows.length + ' trades in this file? Trades of this account that are not in the file will be removed. Your other accounts are not touched.')) return;
     const btn = $('#btnImport');
     btn.disabled = true;
@@ -1098,10 +1249,10 @@
     });
 
     const drop = $('#drop');
-    $('#file').addEventListener('change', (e) => { handleFile(e.target.files[0]); e.target.value = ''; });
+    $('#file').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
     ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
     ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
-    drop.addEventListener('drop', (e) => handleFile(e.dataTransfer.files[0]));
+    drop.addEventListener('drop', (e) => handleFiles(e.dataTransfer.files));
 
     if (window.matchMedia) {
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (state.trades.length) renderCharts(stats()); });

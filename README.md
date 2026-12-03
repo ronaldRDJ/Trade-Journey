@@ -77,6 +77,21 @@ The **Calculator** section works out stop loss, take profit and lot size for a r
 
 Pip sizes come from the Instruments table on the Settings tab. If you set up the bridge before this feature existed, paste the new `apps-script/Code.gs`, then **Deploy > Manage deployments > New version**. Until then the site falls back to built-in values for gold and NAS100.
 
+## If the page looks wrong after an update
+
+Browsers and GitHub Pages cache files for a few minutes. If you see old messages such as "Connection problem" or half-styled screens, press **Ctrl+F5** (Cmd+Shift+R on Mac) once. The page links carry a version number (`?v=6` in `index.html`); raise it whenever you change `css/style.css` or `js/app.js` so every browser fetches the new files.
+
+## TradingView paper trading
+
+1. In TradingView open the Paper Trading panel and export. You get several CSV files.
+2. On the site open **Import** and drop **trade-history** and **order-history-all** (and **balance-history** if you like) together. The other files (positions, orders-all, activity-log) are not needed and are ignored.
+3. Make a separate account first (account menu, **+ Add account**) with the start balance in the file, usually 100,000, and a time offset of 0 when the file times are in your own time zone (IST).
+4. Check the preview and add the trades. Importing the same export again adds nothing twice.
+
+How it maps: trade-history gives the closed trades and the profit. order-history-all adds the exact seconds and the stop loss and take profit levels. Sizes are converted from TradingView units to lots using the instruments table (20 ounces of gold is 0.20 lots, 10 NAS100 units is 1.00 lot), and the original units are kept in a Units column on the Trades table and in the trade details. Exchange prefixes are removed (`OANDA:XAUUSD` becomes `XAUUSD`). The site warns when the start balance in the file does not match the account you are importing into, so paper trades do not end up in a prop-firm account by mistake.
+
+After updating Code.gs, deploy a new version. The Journal tab gets a new Units column on its own.
+
 ## Notes
 
 - The Journal tab holds up to 15,000 trades across all profiles.
