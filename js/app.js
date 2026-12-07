@@ -743,8 +743,8 @@
     out.innerHTML =
       (sized ? '<div class="rbar" role="img" aria-label="Risk ' + riskText + ' compared with reward ' + rewardText + '"><div class="risk" style="width:' + (100 - rw) + '%">Risk ' + esc(riskText) + '</div><div class="reward" style="width:' + rw + '%">Reward ' + esc(rewardText) + '</div></div>' : '') +
       '<div class="boxes">' +
-      box('Stop loss', f1(slP) + ' pips', [['Loss if hit', sized ? '-' + riskText : '—'], ['Price level', hasEntry ? px(slPx) : 'Add entry price']]) +
-      box('Take profit', f1(tpP) + ' pips', [['Profit if hit', sized ? '+' + rewardText : '—'], ['Price level', hasEntry ? px(tpPx) : 'Add entry price']]) +
+      box('Stop loss', f1(slP) + ' pips', [['MT5 points', Math.round(slP * inst.pip / 0.01).toLocaleString('en-US')], ['Loss if hit', sized ? '-' + riskText : '—'], ['Price level', hasEntry ? px(slPx) : 'Add entry price']]) +
+      box('Take profit', f1(tpP) + ' pips', [['MT5 points', Math.round(tpP * inst.pip / 0.01).toLocaleString('en-US')], ['Profit if hit', sized ? '+' + rewardText : '—'], ['Price level', hasEntry ? px(tpPx) : 'Add entry price']]) +
       box(userLots != null ? 'Your lot size' : 'Suggested lot size', lotText,
         (userLots != null ? [['Suggested max', suggested == null ? '—' : suggested >= 0.01 ? suggested.toFixed(2) + ' lots' : 'Below 0.01']] : []).concat([['$ per pip at ' + (sized ? lots.toFixed(2) : '—') + ' lots', sized ? money(lots * pv) : '—'], ['Risk of balance', rpText], ['$ per pip at 1 lot', money(pv)]])) +
       '</div><div class="chk ' + (good === true ? 'ok' : good === false ? 'bad' : 'neutral') + '">' + esc(msg) + '</div>' +

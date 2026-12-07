@@ -79,7 +79,7 @@ Pip sizes come from the Instruments table on the Settings tab. If you set up the
 
 ## If the page looks wrong after an update
 
-Browsers and GitHub Pages cache files for a few minutes. If you see old messages such as "Connection problem" or half-styled screens, press **Ctrl+F5** (Cmd+Shift+R on Mac) once. The page links carry a version number (`?v=9` in `index.html`); raise it whenever you change `css/style.css` or `js/app.js` so every browser fetches the new files.
+Browsers and GitHub Pages cache files for a few minutes. If you see old messages such as "Connection problem" or half-styled screens, press **Ctrl+F5** (Cmd+Shift+R on Mac) once. The page links carry a version number (`?v=10` in `index.html`); raise it whenever you change `css/style.css` or `js/app.js` so every browser fetches the new files.
 
 ## TradingView paper trading
 
