@@ -666,6 +666,9 @@
     const v = parseFloat($('#cVal').value);
     const L = parseFloat($('#cLots').value);
     const inst = state.instruments.find((i) => i.symbol === $('#cSym').value);
+    const ref = $('#cRef');
+    ref.innerHTML = inst ? '<table class="data ref"><caption class="muted">Dollars per pip by lot size, ' + esc(inst.symbol) + '</caption><thead><tr><th>Lot size</th><th class="num">$ per pip</th></tr></thead><tbody>' +
+      [1, 0.1, 0.01].map((l) => '<tr><td>' + l.toFixed(2) + '</td><td class="num">' + money(l * inst.contract * inst.pip) + '</td></tr>').join('') + '</tbody></table>' : '';
     let err = '';
     if (!inst) err = 'Pick a symbol.';
     else if (!(r > 0)) err = 'Enter a ratio above 0.';
@@ -743,7 +746,7 @@
       box('Stop loss', f1(slP) + ' pips', [['Loss if hit', sized ? '-' + riskText : '—'], ['Price level', hasEntry ? px(slPx) : 'Add entry price']]) +
       box('Take profit', f1(tpP) + ' pips', [['Profit if hit', sized ? '+' + rewardText : '—'], ['Price level', hasEntry ? px(tpPx) : 'Add entry price']]) +
       box(userLots != null ? 'Your lot size' : 'Suggested lot size', lotText,
-        (userLots != null ? [['Suggested max', suggested == null ? '—' : suggested >= 0.01 ? suggested.toFixed(2) + ' lots' : 'Below 0.01']] : []).concat([['Risk of balance', rpText], ['Pip value per lot', money(pv)]])) +
+        (userLots != null ? [['Suggested max', suggested == null ? '—' : suggested >= 0.01 ? suggested.toFixed(2) + ' lots' : 'Below 0.01']] : []).concat([['$ per pip at ' + (sized ? lots.toFixed(2) : '—') + ' lots', sized ? money(lots * pv) : '—'], ['Risk of balance', rpText], ['$ per pip at 1 lot', money(pv)]])) +
       '</div><div class="chk ' + (good === true ? 'ok' : good === false ? 'bad' : 'neutral') + '">' + esc(msg) + '</div>' +
       (copyText ? '<button type="button" id="cCopy" data-copy="' + esc(copyText) + '">Copy for MT5</button>' : '');
   }
