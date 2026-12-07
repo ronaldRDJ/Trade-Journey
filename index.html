@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>CFD trading journal</title>
-  <link rel="stylesheet" href="css/style.css?v=6">
+  <link rel="stylesheet" href="css/style.css?v=7">
 </head>
 <body data-mode="off">
   <header class="top">
@@ -88,7 +88,7 @@
             <option value="slp">Stop loss in pips</option>
           </select></label>
           <label><span id="cValLabel">Profit target ($)</span> <input id="cVal" type="number" step="any" min="0" inputmode="decimal" value="100"></label>
-          <label id="cLotWrap">Lot size <input id="cLots" type="number" step="0.01" min="0" inputmode="decimal" value="0.05"></label>
+          <label id="cLotWrap"><span id="cLotLabel">Lot size</span> <input id="cLots" type="number" step="0.01" min="0" inputmode="decimal" value="0.05"></label>
         </div>
         <div class="ratio-row">
           <span class="muted">Reward to risk</span>
@@ -214,6 +214,6 @@
 
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/chart.umd.js"></script>
-  <script src="js/app.js?v=6"></script>
+  <script src="js/app.js?v=7"></script>
 </body>
 </html>

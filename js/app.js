@@ -628,7 +628,7 @@
   }
 
   function saveCalc() {
-    lsSet('cfdj.calc', JSON.stringify({ mode: $('#cMode').value, ratio: $('#cRatio').value, dir: $('#cDir').value, sym: $('#cSym').value }));
+    lsSet('cfdj.calc', JSON.stringify({ mode: $('#cMode').value, ratio: $('#cRatio').value, dir: $('#cDir').value, sym: $('#cSym').value, lots: state.lotsTouched ? $('#cLots').value : '' }));
   }
 
   function syncRatioChips() {
@@ -640,7 +640,7 @@
   function restoreCalc() {
     try {
       const o = JSON.parse(lsGet('cfdj.calc') || '{}');
-      if (o.mode && CALC_MODES[o.mode]) { $('#cMode').value = o.mode; $('#cVal').value = CALC_MODES[o.mode].example; }
+      if (o.mode && CALC_MODES[o.mode]) { $('#cMode').value = o.mode; $('#cVal').value = CALC_MODES[o.mode].example; state.lotsTouched = parseFloat(o.lots) > 0; $('#cLots').value = state.lotsTouched ? o.lots : (CALC_MODES[o.mode].dollars ? '0.05' : ''); }
       if (o.ratio && parseFloat(o.ratio) > 0) $('#cRatio').value = o.ratio;
       if (o.dir === 'buy' || o.dir === 'sell') $('#cDir').value = o.dir;
       if (o.sym) state.calcSym = o.sym;
@@ -659,7 +659,8 @@
   function runCalc() {
     const mode = $('#cMode').value;
     const m = CALC_MODES[mode];
-    $('#cLotWrap').hidden = !m.dollars;
+    $('#cLotLabel').textContent = m.dollars ? 'Lot size' : 'Your lot size (optional)';
+    $('#cLots').placeholder = m.dollars ? '' : 'Blank = suggested';
     $('#cValLabel').textContent = m.label;
     const r = parseFloat($('#cRatio').value);
     const v = parseFloat($('#cVal').value);
@@ -670,6 +671,7 @@
     else if (!(r > 0)) err = 'Enter a ratio above 0.';
     else if (!(v > 0)) err = 'Enter a value above 0.';
     else if (m.dollars && !(L > 0)) err = 'Enter a lot size above 0.';
+    else if ($('#cLots').value !== '' && !(L > 0)) err = 'Enter a lot size above 0, or leave it blank to get a suggestion.';
     $('#cErr').textContent = err;
     const out = $('#cOut');
     out.hidden = !!err;
@@ -681,6 +683,8 @@
     const buy = $('#cDir').value === 'buy';
     const f1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
     const px = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const floorLots = (x) => Math.floor(x * 100 + 1e-9) / 100;
+    const userLots = L > 0 ? L : null;
     let slP, tpP, lots, risk, reward;
     if (m.dollars) {
       reward = mode === 'tpd' ? v : v * r;
@@ -691,7 +695,11 @@
     } else {
       tpP = mode === 'tpp' ? v : v * r;
       slP = tpP / r;
-      lots = ctx ? Math.floor((ctx.cap / (slP * pv)) * 100 + 1e-9) / 100 : null;
+    }
+    // The most lots that keep the loss inside your limit at this stop distance.
+    const suggested = ctx ? floorLots(ctx.cap / (slP * pv)) : null;
+    if (!m.dollars) {
+      lots = userLots != null ? userLots : suggested;
       risk = lots == null ? null : lots * slP * pv;
       reward = lots == null ? null : lots * tpP * pv;
     }
@@ -707,15 +715,15 @@
     if (!ctx) {
       good = null;
       msg = calcNote();
-    } else if (!m.dollars && lots < 0.01) {
+    } else if (!m.dollars && userLots == null && lots < 0.01) {
       good = false;
       msg = 'A stop this wide needs under 0.01 lots to stay inside your limit of ' + money(ctx.cap) + ' (' + ctx.binding + '). The smallest trade, 0.01 lots, would risk ' + money(0.01 * slP * pv) + '. Tighten the stop.';
     } else if (risk > ctx.cap + 0.005) {
       good = false;
-      const fit = Math.floor((ctx.cap / (slP * pv)) * 100 + 1e-9) / 100;
+      const fit = suggested;
       msg = 'Risk is ' + money(risk) + ', above your limit of ' + money(ctx.cap) + ' (' + ctx.binding + ').' + (fit >= 0.01 ? ' Use up to ' + fit.toFixed(2) + ' lots instead.' : ' No lot size fits this stop. Tighten the stop.');
     } else {
-      msg = 'Within your limit of ' + money(ctx.cap) + ' (' + ctx.binding + '). Reward to risk ' + (+r.toFixed(2)) + ' : 1.';
+      msg = 'Within your limit of ' + money(ctx.cap) + ' (' + ctx.binding + '). Reward to risk ' + (+r.toFixed(2)) + ' : 1.' + (userLots != null && suggested >= 0.01 ? ' Suggested max for this stop: ' + suggested.toFixed(2) + ' lots.' : '');
     }
 
     const sized = lots != null && lots >= 0.01;
@@ -734,7 +742,8 @@
       '<div class="boxes">' +
       box('Stop loss', f1(slP) + ' pips', [['Loss if hit', sized ? '-' + riskText : '—'], ['Price level', hasEntry ? px(slPx) : 'Add entry price']]) +
       box('Take profit', f1(tpP) + ' pips', [['Profit if hit', sized ? '+' + rewardText : '—'], ['Price level', hasEntry ? px(tpPx) : 'Add entry price']]) +
-      box('Position', lotText, [['Risk of balance', rpText], ['Pip value per lot', money(pv)]]) +
+      box(userLots != null ? 'Your lot size' : 'Suggested lot size', lotText,
+        (userLots != null ? [['Suggested max', suggested == null ? '—' : suggested >= 0.01 ? suggested.toFixed(2) + ' lots' : 'Below 0.01']] : []).concat([['Risk of balance', rpText], ['Pip value per lot', money(pv)]])) +
       '</div><div class="chk ' + (good === true ? 'ok' : good === false ? 'bad' : 'neutral') + '">' + esc(msg) + '</div>' +
       (copyText ? '<button type="button" id="cCopy" data-copy="' + esc(copyText) + '">Copy for MT5</button>' : '');
   }
@@ -1219,11 +1228,18 @@
     });
 
     restoreCalc();
+    $('#cLots').addEventListener('input', () => { state.lotsTouched = $('#cLots').value !== ''; });
     ['#cSym', '#cDir', '#cEntry', '#cVal', '#cLots', '#cRatio'].forEach((s) => {
       $(s).addEventListener('input', () => { if (s === '#cRatio') syncRatioChips(); runCalc(); });
       if ($(s).tagName === 'SELECT') $(s).addEventListener('change', runCalc);
     });
-    $('#cMode').addEventListener('change', () => { $('#cVal').value = CALC_MODES[$('#cMode').value].example; runCalc(); });
+    $('#cMode').addEventListener('change', () => {
+      const cm = CALC_MODES[$('#cMode').value];
+      $('#cVal').value = cm.example;
+      if (cm.dollars && !(parseFloat($('#cLots').value) > 0)) { $('#cLots').value = '0.05'; state.lotsTouched = false; }
+      if (!cm.dollars && !state.lotsTouched) $('#cLots').value = '';
+      runCalc();
+    });
     document.querySelectorAll('.ratio-row .chip').forEach((b) => b.addEventListener('click', () => {
       $('#cRatio').value = b.getAttribute('data-r'); syncRatioChips(); runCalc();
     }));

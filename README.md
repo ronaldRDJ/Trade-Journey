@@ -73,13 +73,13 @@ The site only adds trades that account has not seen (matched by position ticket)
 
 ## 5. Risk and reward calculator
 
-The **Calculator** section works out stop loss, take profit and lot size for a reward to risk ratio such as 3:1. Pick what you know (profit target in $, max loss in $, target in pips, or stop loss in pips), choose the ratio, and it shows the pips, dollars, lots and, if you enter a price, the SL and TP price levels. It checks the trade against your risk limits from the Settings tab (max risk per trade, share of the remaining daily loss buffer, distance to the max loss floor) and suggests a smaller lot size when you are over. Without a connection it still does the dollar and pip maths.
+The **Calculator** section works out stop loss, take profit and lot size for a reward to risk ratio such as 3:1. Pick what you know (profit target in $, max loss in $, target in pips, or stop loss in pips), choose the ratio, and it shows the pips, dollars, lots and, if you enter a price, the SL and TP price levels. It checks the trade against your risk limits from the Settings tab (max risk per trade, share of the remaining daily loss buffer, distance to the max loss floor) and suggests a smaller lot size when you are over. In the two pip modes the lot size field is optional: leave it blank and the calculator suggests the largest lot size that stays inside your limits, or type your own and it shows your risk and reward for it, with the suggested maximum next to it. Without a connection it still does the dollar and pip maths.
 
 Pip sizes come from the Instruments table on the Settings tab. If you set up the bridge before this feature existed, paste the new `apps-script/Code.gs`, then **Deploy > Manage deployments > New version**. Until then the site falls back to built-in values for gold and NAS100.
 
 ## If the page looks wrong after an update
 
-Browsers and GitHub Pages cache files for a few minutes. If you see old messages such as "Connection problem" or half-styled screens, press **Ctrl+F5** (Cmd+Shift+R on Mac) once. The page links carry a version number (`?v=6` in `index.html`); raise it whenever you change `css/style.css` or `js/app.js` so every browser fetches the new files.
+Browsers and GitHub Pages cache files for a few minutes. If you see old messages such as "Connection problem" or half-styled screens, press **Ctrl+F5** (Cmd+Shift+R on Mac) once. The page links carry a version number (`?v=7` in `index.html`); raise it whenever you change `css/style.css` or `js/app.js` so every browser fetches the new files.
 
 ## TradingView paper trading
 
